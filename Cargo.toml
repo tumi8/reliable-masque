@@ -8,7 +8,7 @@ members = [
   "qlog",
   "quiche",
   "task-killswitch",
-  "tokio-quiche",
+#  "tokio-quiche",
 ]
 exclude = ["fuzz", "tools/http3_test"]
 resolver = "2"
