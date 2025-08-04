@@ -2,3 +2,7 @@
 	path = quiche/deps/boringssl
 	url = https://github.com/google/boringssl.git
 	ignore = dirty
+[submodule "hctr2"]
+	path = hctr2
+	url = git@gitlab.lrz.de:netintum/projects/quic/masque-implementations/dependencies/hctr2-rs.git
+	branch = main
