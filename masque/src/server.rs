@@ -146,10 +146,6 @@ impl Http3EventHandler for ServerHandler {
                 context.on_close(stream_id, false, shared_context!(self, peer));
             },
 
-            (_stream_id, quiche::h3::Event::Datagram) => {
-                self.handle_datagrams(*_stream_id, peer);
-            },
-
             (_prioritized_element_id, quiche::h3::Event::PriorityUpdate) => (),
 
             (_goaway_id, quiche::h3::Event::GoAway) => (),
@@ -167,6 +163,10 @@ impl Http3EventHandler for ServerHandler {
         self.peer_contexts.insert(conn_id.clone(), PeerContext {
             capsule_sessions: HashMap::new(),
         });
+    }
+
+    fn handle_h3_dgram(&mut self, flow_id: u64, dgram: &[u8], peer: &mut Http3Connection) {
+	self.handle_datagram(flow_id, dgram, peer);
     }
 
     fn handle_tasks(
@@ -302,33 +302,6 @@ impl ServerHandler {
                     );
                 response_sender.send(res).ok();
             },
-        }
-    }
-
-    fn handle_datagrams(&mut self, _stream_id: u64, peer: &mut Http3Connection) {
-        let mut buf = [42; 1500];
-        loop {
-            let conn = &mut peer.quic_conn;
-            let http3_conn = &mut peer.h3_conn;
-            let (len, stream_id, len_stream_id) =
-                match http3_conn.recv_dgram(conn, &mut buf) {
-                    Ok(dgram_info) => dgram_info,
-                    Err(quiche::h3::Error::Done) => {
-                        return;
-                    },
-                    Err(e) => {
-                        error!("{} recv_dgram failed: {:?}", conn.trace_id(), e);
-                        return;
-                    },
-                };
-            trace!(
-                "-> Target: Received datagram on flow id {} of length {}",
-                stream_id,
-                len - len_stream_id
-            );
-            let buf = &buf[..len];
-            let buf = &buf[len_stream_id..];
-            self.handle_datagram(stream_id * 4, buf, peer);
         }
     }
 

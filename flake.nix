@@ -19,7 +19,17 @@
           pkgs = import nixpkgs {
             inherit system overlays;
           };
-          nativeBuildInputs = with pkgs; [rust-bin.stable.latest.default rust-analyzer cmake llvmPackages.libstdcxxClang llvmPackages.libcxx llvmPackages.libclang rustPlatform.bindgenHook llvmPackages.bintools ];
+          nativeBuildInputs = with pkgs; [
+            rust-bin.stable.latest.default
+            rust-analyzer
+            cmake
+            llvmPackages.libstdcxxClang
+            llvmPackages.libcxx
+            llvmPackages.libclang
+            rustPlatform.bindgenHook
+            llvmPackages.bintools
+            libpcap
+          ];
           #%llvm.bintools llvm.stdenv llvm.libcxxStdenv rustPlatform.bindgenHook  ];
           buildInputs = with pkgs; [  ];
         in with pkgs;

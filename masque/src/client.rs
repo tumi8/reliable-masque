@@ -209,7 +209,7 @@ impl Http3EventHandler for ClientHandler {
         #[allow(unused_mut)]
         let mut context = self.peer_contexts.get_mut(&peer.conn_id);
         match (stream_id, http3_event) {
-            (stream_id, quiche::h3::Event::Headers { list, has_body }) => {
+            (stream_id, quiche::h3::Event::Headers { list, more_frames }) => {
                 info!(
                     "got response headers {:?} on stream id {}",
                     hdrs_to_strings(&list),
@@ -219,7 +219,7 @@ impl Http3EventHandler for ClientHandler {
                     context.on_response_headers(
                         stream_id,
                         list,
-                        has_body,
+                        more_frames,
                         shared_context!(self, peer, socket),
                     );
                 } else {
@@ -280,11 +280,6 @@ impl Http3EventHandler for ClientHandler {
                     );
                 }
             },
-
-            (_flow_id, quiche::h3::Event::Datagram) => {
-                self.handle_datagrams(*_flow_id, peer);
-            },
-
             (_prioritized_element_id, quiche::h3::Event::PriorityUpdate) => (),
 
             (_goaway_id, quiche::h3::Event::GoAway) => (),
@@ -298,6 +293,10 @@ impl Http3EventHandler for ClientHandler {
         }
         self.peer_contexts
             .insert(conn_id.clone(), PeerContext::new());
+    }
+
+    fn handle_h3_dgram(&mut self, flow_id: u64, dgram: &[u8], peer: &mut Http3Connection) {
+	self.handle_datagram(flow_id, dgram, peer);
     }
 
     // for quic-aware: use this and add socket to handle tasks
@@ -389,32 +388,6 @@ impl ClientHandler {
             },
             ClientTaskSender::new(sender),
         )
-    }
-
-    fn handle_datagrams(&mut self, _flow_id: u64, peer: &mut Http3Connection) {
-        let mut buf = [42; 1500];
-        loop {
-            let conn = &mut peer.quic_conn;
-            let http3_conn = &mut peer.h3_conn;
-            let (len, flow_id, len_flow_id) =
-                match http3_conn.recv_dgram(conn, &mut buf) {
-                    Ok(dgram_info) => dgram_info,
-                    Err(quiche::h3::Error::Done) => {
-                        return;
-                    },
-                    Err(e) => {
-                        error!("{} recv_dgram failed: {:?}", conn.trace_id(), e);
-                        return;
-                    },
-                };
-            debug!(
-                "Received datagram on flow id {} (len {}) of length {}",
-                flow_id, len_flow_id, len
-            );
-            let buf = &buf[..len];
-            let buf = &buf[len_flow_id..];
-            self.handle_datagram(flow_id, buf, peer)
-        }
     }
 
     fn handle_datagram(

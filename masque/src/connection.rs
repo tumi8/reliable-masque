@@ -31,6 +31,10 @@ pub trait Http3EventHandler: Send {
     );
     fn on_h3_ready(&mut self, _: &ConnectionIdentifier) {}
 
+    fn handle_h3_dgram(
+	&mut self, flow_id: u64, dgram: &[u8], peer: &mut Http3Connection
+    );
+
     async fn task_ready(&mut self);
     fn handle_tasks(
         &mut self, peers: &mut HashMap<ConnectionIdentifier, Http3Connection>,
@@ -695,6 +699,19 @@ impl Http3Connection {
         }
 
         loop {
+	    // Check for new H3 Datagrams
+	    if let Some(dgram_len) = self.quic_conn.dgram_recv_front_len() {
+		let mut buf = Vec::with_capacity(dgram_len);
+		assert_eq!(self.quic_conn.dgram_recv(&mut buf), Ok(dgram_len));
+		let mut b = octets::Octets::with_slice(&mut buf);
+		let flow_id = b.get_varint().unwrap();
+		let data = &b.buf()[b.off()..];
+		debug!("Received datagram of size {:?} on stream: {:?}",
+		       dgram_len, flow_id);
+		event_handler.handle_h3_dgram(flow_id, &data, self);
+		continue;
+	    }
+
             match self.h3_conn.poll(&mut self.quic_conn) {
                 Ok((stream_id, http3_event)) => {
                     event_handler.handle_http3_event(

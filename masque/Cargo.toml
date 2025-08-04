@@ -24,15 +24,14 @@ dhat-heap = []
 
 [dependencies]
 quiche = { path = "../quiche" }
-octets = { version = "0.2", path = "../octets" }
+octets = { path = "../octets" }
 docopt = "1"
 env_logger = "0.6"
 mio = { version = "0.8", features = ["net", "os-poll"] }
 url = "1"
 log = "0.4"
 ring = "0.16"
-#boring = "2.1"
-boring = "=3.0.0"
+boring = { version = "4.3" }
 libc = "0.2"
 #nix = "0"
 nix = { version = "=0.25.1", features = ["socket"] }
