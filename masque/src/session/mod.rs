@@ -204,7 +204,7 @@ fn check_capsule_stream_response_headers(
 
 pub mod connect_ip;
 pub mod connect_udp;
-
+pub mod connect_ethernet;
 // shared resources:
 // - quic_aware_proxying mappings
 // - [udp forwarder] (only at creation)

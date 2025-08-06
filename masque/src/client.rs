@@ -13,6 +13,7 @@ use crate::identifier::ConnectionIdentifier;
 use crate::layered_encryption;
 use crate::quic_aware_forwarding::QuicAwareClientMappings;
 use crate::session::connect_ip::ConnectIpClientSession;
+use crate::session::connect_ethernet::ConnectEthernetClientSession;
 use crate::session::connect_udp;
 use crate::session::ClientCapsuleSession;
 use crate::socket::Socket;
@@ -49,12 +50,12 @@ macro_rules! shared_context {
     };
 }
 
-trait ResponseHandler: Send + Debug {
-    fn handle(
-        self: Box<Self>, headers: Vec<Header>, stream_open: bool,
-        peer: &mut Http3Connection, stream_id: &u64,
-    );
-}
+// trait ResponseHandler: Send + Debug {
+//     fn handle(
+//         self: Box<Self>, headers: Vec<Header>, stream_open: bool,
+//         peer: &mut Http3Connection, stream_id: &u64,
+//     );
+// }
 
 #[derive(Debug)]
 struct PeerContext {
@@ -197,7 +198,7 @@ pub struct ClientHandler {
 
     peer_contexts: HashMap<ConnectionIdentifier, PeerContext>,
 
-    connect_ip_mtu: Option<i32>,
+    mtu: Option<i32>,
 }
 
 #[async_trait]
@@ -361,12 +362,11 @@ impl Http3EventHandler for ClientHandler {
 
 impl ClientHandler {
     pub fn new(args: &args::ClientArgs) -> (ClientHandler, ClientTaskSender) {
-        let connect_ip_mtu =
-            if let args::ClientCommand::ConnectIP { mtu, .. } = args.command {
-                Some(mtu)
-            } else {
-                None
-            };
+	let mtu = match args.command {
+	    args::ClientCommand::ConnectIP{mtu, ..} => Some(mtu),
+	    args::ClientCommand::ConnectEthernet{mtu, ..} => Some(mtu),
+	    _ => None
+	};
         let mut quic_aware_mappings = QuicAwareClientMappings::default();
         if let Some(file_path) = std::env::var_os("QUICAWAREMAPPINGSFILE") {
             quic_aware_mappings.log_file(file_path.to_str().unwrap().to_string());
@@ -384,7 +384,7 @@ impl ClientHandler {
                 h3_waiting: HashMap::new(),
 
                 peer_contexts: HashMap::new(),
-                connect_ip_mtu,
+                mtu,
             },
             ClientTaskSender::new(sender),
         )
@@ -573,7 +573,7 @@ impl ClientHandler {
                     path,
                     preferred_address,
                     shared_context!(self, peer, socket),
-                    self.connect_ip_mtu,
+                    self.mtu,
                 )
                 .unwrap();
                 peer_context.capsule_sessions.insert(
@@ -581,6 +581,32 @@ impl ClientHandler {
                     Box::new(connect_ip_session),
                 );
             },
+	    ClientTask::ConnectEthernet {
+                response_sender,
+                conn_id,
+                path,
+            } => {
+                let peer = peers
+                    .get_mut(&conn_id)
+                    .expect("Conn Id should be available");
+                let peer_context = self
+                    .peer_contexts
+                    .get_mut(&conn_id)
+                    .expect("Conn Id should be available");
+                let connect_ethernet_session = ConnectEthernetClientSession::new(
+                    response_sender,
+                    path,
+                    shared_context!(self, peer, socket),
+                    self.mtu,
+                )
+                    .unwrap();
+                // create new TAP interface somewhere here, after connection and new stream is created
+                debug!("Add ConnectEthernetServerSession - now it would be time to create TAP");
+                peer_context.capsule_sessions.insert(
+                    connect_ethernet_session.get_stream_id(),
+                    Box::new(connect_ethernet_session),
+                );
+            }
             ClientTask::StreamTask { stream_id, task } => {
                 self.peer_contexts
                     .get_mut(stream_id.get_conn_id())

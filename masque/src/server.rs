@@ -21,6 +21,7 @@ use crate::quic_aware_forwarding::QuicAwareConnIDMappings;
 use crate::session::connect_ip::ConnectIpServerSession;
 use crate::session::connect_udp;
 use crate::session::connect_udp::ConnectUdpServerSession;
+use crate::session::connect_ethernet::ConnectEthernetServerSession;
 use crate::session::ServerCapsuleSession;
 use crate::socket::Socket;
 use crate::tasks::CommonTask;
@@ -371,6 +372,12 @@ impl ServerHandler {
             {
                 return;
             }
+	    if self
+		.setup_connect_ethernet(&pseudo_headers, stream_id, client)
+		.is_some()
+	    {
+		return;
+	    }
         }
         let conn = &mut client.quic_conn;
         let http3_conn = &mut client.h3_conn;
@@ -480,6 +487,65 @@ impl ServerHandler {
             )),
         );
         // TODO: add setting up here
+        Some(())
+    }
+
+    fn setup_connect_ethernet(&mut self, pseudo_headers: &RequestPseudoHeaders, stream_id: u64,
+                              client: &mut Http3Connection) -> Option<()> {
+        dbg!("setup_connect_ethernet");
+
+        // check headers
+        if !(pseudo_headers.is_method("CONNECT") &&
+            pseudo_headers.is_protocol("connect-ethernet"))
+        {
+            dbg!(format!("setup_connect_ethernet: pseudo header does not fit connect-ethernet. was: {:?}",
+                         pseudo_headers));
+            return None;
+        }
+
+        // check validity of given URL
+
+        /*
+        https://example.org/.well-known/masque/ethernet/
+        https://proxy.example.org:4443/masque/ethernet/
+        https://proxy.example.org:4443/masque/ethernet/
+        https://masque.example.org/?user=bob
+        */
+        let url = format!(
+            "{}://{}{}",
+            pseudo_headers.scheme.as_ref()?,
+            pseudo_headers.authority.as_ref()?,
+            pseudo_headers.path.as_ref()?
+        );
+        let _url = Url::parse(&url).unwrap(); // check if URL is valid
+
+        Self::confirm_capsule_request(
+            stream_id,
+            positive_capsule_response(),
+            client,
+        );
+
+        let context = self.peer_contexts.get_mut(&client.conn_id)?;
+        debug!("Add ConnectEthernetServerSession ({})", context.capsule_sessions.len());
+        context.capsule_sessions.insert(
+            stream_id,
+            Box::new(ConnectEthernetServerSession::new(
+                stream_id,
+                shared_context!(self, client),
+            )),
+        );
+
+        // debug!("Add ConnectEthernetServerSession - now it would be time to create TAP");
+        // let mut ip_forwarder = IpProxy::default();
+        // if let Err(e) = ip_forwarder.create_tap_device(
+        //     // ip_addr.into(),
+        //     true,
+        //     ServerTaskSender::new(sender.clone()),
+        // ) {
+        //     error!("Failed to create tap device: {}", e);
+        // };
+
+
         Some(())
     }
 

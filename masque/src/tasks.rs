@@ -214,6 +214,11 @@ pub enum ClientTask {
         path: String,
         preferred_address_range: Option<IpNetwork>,
     },
+    ConnectEthernet {
+        response_sender: Sender<u64>,
+        conn_id: ConnId,
+        path: String,
+    },
     H3Ready {
         response_sender: Sender<()>,
         conn_id: ConnId,
@@ -401,6 +406,19 @@ impl ClientTaskSender {
             preferred_address_range
         )
     }
+
+    pub async fn connect_ethernet(
+        &mut self, conn_id: ConnId, path: String,
+    ) -> RecvResult<u64> {
+        send!(
+            self,
+            ClientTask,
+            ConnectEthernet,
+            conn_id,
+            path
+        )
+    }
+
 
     pub async fn h3_ready(&mut self, conn_id: ConnId) -> RecvResult<()> {
         send!(self, ClientTask, H3Ready, conn_id)

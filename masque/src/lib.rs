@@ -14,7 +14,9 @@ pub mod capsule;
 pub mod args;
 pub mod client;
 pub mod connection;
+pub mod ethernet_forwarder;
 pub mod header;
+
 pub mod identifier;
 pub mod ip_forwarder;
 pub mod layered_encryption;

@@ -21,6 +21,28 @@ pub fn replace_cid(buf: &mut [u8], new: &ConnectionIdentifier, dcid_len: usize) 
 
 #[derive(Debug, Default)]
 pub struct RequestPseudoHeaders {
+    /*
+    HEADERS CONNECT-IP
+    
+    :method = CONNECT
+    :protocol = connect-ip
+    :scheme = https
+    :path = /.well-known/masque/ip/<asterisks>/<asterisks>/
+    :authority = example.org
+    capsule-protocol = ?1
+     */
+    
+    /*
+    HEADERS CONNECT-ETHERNET
+    
+    :method = CONNECT
+    :protocol = connect-ethernet
+    :scheme = https
+    :path = /.well-known/masque/ethernet/
+    :authority = example.org
+    capsule-protocol = ?1
+     */
+
     pub method: Option<String>,
     pub protocol: Option<String>,
     pub scheme: Option<String>,
@@ -127,6 +149,16 @@ impl RequestPseudoHeaders {
         Self {
             method: Some("CONNECT".to_string()),
             protocol: Some("connect-udp".to_string()),
+            scheme: Some("https".to_string()),
+            path: Some(path),
+            authority: Some(authority),
+        }
+    }
+
+    pub fn connect_ethernet(path: String, authority: String) -> Self {
+        Self {
+            method: Some("CONNECT".to_string()),
+            protocol: Some("connect-ethernet".to_string()),
             scheme: Some("https".to_string()),
             path: Some(path),
             authority: Some(authority),

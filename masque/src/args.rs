@@ -121,6 +121,16 @@ pub enum ClientCommand {
         #[arg(default_value = "192.168.0.10")]
         requested_address: IpAddr,
     },
+    /// Use connect-Ethernet to build a tunnel to using a TAP device.
+    ConnectEthernet {
+        /// detach stdin and run until cancelled
+        #[arg(short, long)]
+        detach: bool,
+        /// maximum transmission unit of the created TUN device
+        #[arg(short, long, default_value = "1200")]
+        mtu: i32,
+    },
+
     /// Connect the the URL with HTTP/3 and get the specified path.
     Http3Get {
         /// URL to download from.
