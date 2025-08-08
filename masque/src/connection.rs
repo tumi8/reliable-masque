@@ -1,12 +1,22 @@
+use std::pin::{Pin, pin};
+use std::sync::Arc;
+use std::cell::RefCell;
 use std::net::SocketAddr;
 use std::time::Duration;
+use tokio::task::JoinSet;
+use futures::stream::FuturesUnordered;
+use futures::prelude::Stream;
+use futures::StreamExt;
+use futures::prelude::Future;
+use futures::future::select_all;
 use tokio::sync::oneshot::Sender;
 use tokio::time;
-// use mio::channel;
+
 use quiche::h3::NameValue;
 use quiche::ConnectionId;
 use ring::rand::*;
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 use crate::args;
 use crate::args::HttpQuicConfigProvider;
@@ -70,9 +80,16 @@ impl From<args::ServerArgs> for ServerFields {
     }
 }
 
+pub struct MultipathData {
+    // multipath_sockets: RefCell<Vec<Arc<tokio::net::UdpSocket>>>,
+    multipath_sockets: Vec<tokio::net::UdpSocket>,
+    multipath_seen_cids: HashSet<ConnectionIdentifier>,
+}
+
 pub struct ConnectionManager<S: Socket> {
     server: Option<ServerFields>,
     socket: S,
+    multipath_data: Option<Arc<MultipathData>>;
 
     local_addr: std::net::SocketAddr,
     quic_config: quiche::Config,
@@ -92,6 +109,7 @@ impl<S: Socket> ConnectionManager<S> {
     pub fn new(
         socket: S, config: Box<dyn HttpQuicConfigProvider>, pacing: bool,
         server: Option<ServerFields>, event_handler: Box<dyn Http3EventHandler>,
+	multipath_sockets : Vec<tokio::net::UdpSocket>,
     ) -> Self {
         let mut quic_config = config.get_quic_config();
         let h3_config = config.get_h3_config();
@@ -114,10 +132,21 @@ impl<S: Socket> ConnectionManager<S> {
 
             quic_config.log_keys();
         }
+	info!(
+            "main socket listening on {}",
+            socket.local_addr().unwrap(),
+        );
+	for multipath_socket in multipath_sockets.iter() {
+	    info!("Multipath socket listening on {}",
+		  multipath_socket.local_addr().unwrap());
+	}
 
         ConnectionManager {
             server,
             socket,
+	    multipath_sockets,
+            multipath_seen_cids: HashSet::new(),
+
             local_addr,
 
             quic_config,
@@ -177,12 +206,25 @@ impl<S: Socket> ConnectionManager<S> {
         let out = &mut output_buffer;
         // send out any already generated packets first
         self.send_packets(buf);
+
         loop {
-            let timeout = time::sleep(self.get_shortest_timeout());
-            let readable = self.socket.readable();
+	    let timeout = time::sleep(self.get_shortest_timeout());
             let tasks = self.event_handler.task_ready();
-            tokio::select! {
+            let readable = self.socket.readable();
+
+	    let mut set = JoinSet::new();
+	    for mp_socket in self.multipath_sockets.borrow().iter() {
+		let mps = mp_socket.clone();
+		set.spawn(async move { mps.readable() });
+	    }
+	    let mp_readable = set.join_next();
+	    tokio::select! {
                 _ = readable => {
+                    trace!("recv on main socket");
+                    self.process_socket_events(out, buf);
+                }
+                _ = mp_readable => {
+                    trace!("recv on multipath socket");
                     self.process_socket_events(out, buf);
                 }
                 _ = timeout => {
@@ -198,7 +240,77 @@ impl<S: Socket> ConnectionManager<S> {
                         }
                     }
                 }
-            }
+	    }
+
+	    
+	    // let tasks = self.event_handler.task_ready();
+	    // let tasks_handle = set.spawn(tasks);
+	    // let readable = self.socket.readable();
+	    // let readable_handle = set.spawn(readable);
+	    // let mp_handles = Vec::new();
+	    // for mp_socket in self.multipath_sockets.iter() {
+	    // 	mp_handles.push(set.spawn(mp_socket.readable()));
+	    // }
+	    // let timeout = time::sleep(self.get_shortest_timeout());
+	    // let timeout_handle = set.spawn(timeout);
+            
+
+	    // match set.join_next_with_id() {
+	    // 	Some(Ok((readable_handle.id(), _))) => {
+	    // 	    self.process_socket_events(out, buf);
+	    // 	},
+	    // 	Some(Ok((tasks_handle.id(), _))) => {
+	    // 	    self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
+            //         if self.server.is_none() {
+            //             let conn_tasks = self.event_handler.get_connection_tasks();
+            //             for (peer_addr, domain, sender) in conn_tasks {
+            //                 let conn_id = self.connect_to_server(peer_addr, domain);
+            //                 sender.send(conn_id).unwrap();
+            //             }
+            //         }
+	    // 	},
+	    // 	Some(Ok((timeout_handle.id(), _))) => {
+	    // 	    self.on_timeout();
+	    // 	},
+	    // 	_ => unreachable!(),
+	    // }
+	    
+	    //let mut mp_futures = Vec::new();
+	    //for mp_socket in self.multipath_sockets.iter() {
+	//	mp_futures.push(Box::pin(mp_socket.readable()));
+	 //   }
+	    //let all_mp_futures = select_all(mp_futures);
+	    //let mut futures = FuturesUnordered::new();
+	    
+		
+	    // let mp_futures: Vec<Pin<Box<dyn Future<Output = Result<(), std::io::Error>>>>> = self.multipath_sockets.iter().map(|mp_socket| Box::pin(mp_socket.readable())).collect();
+	    // let mut mp_futures = FuturesUnordered::new();
+	    // for multipath_socket in self.multipath_sockets.iter() {
+	    //  	mp_futures.push(multipath_socket.readable());
+	    // }
+	    // let all_mp_futures = mp_futures.next();
+	    
+            // tokio::select! {
+            //     _ = readable => {
+            //         self.process_socket_events(out, buf);
+            //     }
+	    // 	_ = all_mp_futures => {
+	    // 	    self.process_socket_events(out, buf);
+	    // 	}
+            //     _ = timeout => {
+            //         self.on_timeout();
+            //     }
+            //     _ = tasks => {
+            //         self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
+            //         if self.server.is_none() {
+            //             let conn_tasks = self.event_handler.get_connection_tasks();
+            //             for (peer_addr, domain, sender) in conn_tasks {
+            //                 let conn_id = self.connect_to_server(peer_addr, domain);
+            //                 sender.send(conn_id).unwrap();
+            //             }
+            //         }
+            //     }
+            // }
 
             self.send_packets(buf);
             self.garbage_collcect_peers();
@@ -808,7 +920,7 @@ impl Http3Connection {
 pub struct ClientConnectionManager<S: Socket>(ConnectionManager<S>);
 
 impl<S: Socket> ClientConnectionManager<S> {
-    pub fn new(socket: S, config: &args::ClientArgs) -> (Self, ClientTaskSender) {
+    pub fn new(socket: S, config: &args::ClientArgs, multipath_sockets: Vec<tokio::net::UdpSocket>) -> (Self, ClientTaskSender) {
         let (event_handler, task_sender) = ClientHandler::new(config);
         let base = ConnectionManager::new(
             socket,
@@ -816,6 +928,7 @@ impl<S: Socket> ClientConnectionManager<S> {
             config.common_args.pacing,
             None,
             Box::new(event_handler),
+	    multipath_sockets,
         );
         (Self(base), task_sender)
     }

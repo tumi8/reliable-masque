@@ -28,6 +28,12 @@ pub struct CommonArgs {
     /// Activate pacing on the UDP socket
     #[arg(long, default_value_t = false)]
     pub pacing: bool,
+    /// Enable multipath support up to the number of paths
+    #[arg(long, default_value_t = 1)]
+    pub initial_max_paths: u64,
+    /// Maximum number of active Connection IDs
+    #[arg(long, default_value_t = 2)]
+    pub active_connection_id_limit: u64,
 }
 
 impl HttpQuicConfigProvider for CommonArgs {
@@ -48,6 +54,8 @@ impl HttpQuicConfigProvider for CommonArgs {
         config.set_disable_active_migration(true);
         config.verify_peer(false);
         config.enable_dgram(true, 1000, 1000);
+	config.set_active_connection_id_limit(self.active_connection_id_limit);
+        config.set_initial_max_paths(self.initial_max_paths);
         config
     }
 
@@ -90,6 +98,11 @@ pub struct ClientArgs {
     /// What QUIC-aware proxying mode to use
     #[arg(short, long, default_value = "disabled")]
     pub quic_aware_proxying: QuicAwareModeArg,
+
+    #[arg(short, long)]
+    /// Specify addresses to be used instead of the unspecified address.
+    /// Non-routable addresses will lead to connectivity issues.
+    pub addresses: Vec<SocketAddr>,
 
     #[command(subcommand)]
     pub command: ClientCommand,

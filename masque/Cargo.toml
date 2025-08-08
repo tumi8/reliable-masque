@@ -65,6 +65,7 @@ serde_json = "1.0"
 rtshark = "2.4"
 tempfile = "3.6"
 futures = "0.3.30"
+slab = "0.4"
 
 [lib]
 crate-type = ["lib"]
