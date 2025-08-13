@@ -55,7 +55,7 @@ impl HttpQuicConfigProvider for CommonArgs {
         config.verify_peer(false);
         config.enable_dgram(true, 1000, 1000);
 	config.set_active_connection_id_limit(self.active_connection_id_limit);
-        config.set_initial_max_paths(self.initial_max_paths);
+        config.set_initial_max_path_id(self.initial_max_paths);
         config
     }
 

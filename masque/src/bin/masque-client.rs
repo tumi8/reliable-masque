@@ -9,7 +9,6 @@ use masque::identifier::ConnectionIdentifier;
 use masque::session::connect_udp;
 use masque::socket::LayeredSocket;
 use masque::socket::Socket;
-use masque::socket::SocketType;
 use masque::tasks::ClientTaskSender;
 use masque::tasks::GetRequestDataWriter;
 use std::io::Write;
@@ -25,29 +24,32 @@ use url::Url;
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
-async fn create_socket(peer_addr: SocketAddr) -> tokio::net::UdpSocket {
+fn address_types_match(addr1: SocketAddr, addr2: SocketAddr) -> bool {
+    (addr1.is_ipv4() && addr2.is_ipv4()) || (addr1.is_ipv6() && addr2.is_ipv6())
+}
+
+
+async fn create_socket(local: Option<SocketAddr>, peer_addr: SocketAddr) -> tokio::net::UdpSocket {
     // Bind to INADDR_ANY or IN6ADDR_ANY depending on the IP family of the
     // server address. This is needed on macOS and BSD variants that don't
     // support binding to IN6ADDR_ANY for both v4 and v6.
-    let bind_addr = match peer_addr {
-        std::net::SocketAddr::V4(_) => "0.0.0.0:0",
-        std::net::SocketAddr::V6(_) => "[::]:0",
+    let bind_addr = match local {
+        Some(addr) => {
+            if address_types_match(addr, peer_addr) {
+                addr
+            } else {
+                panic!("address types not matching")
+            }
+        }
+        None => {
+            match peer_addr {
+                std::net::SocketAddr::V4(_) => "0.0.0.0:0".parse::<SocketAddr>().unwrap(),
+                std::net::SocketAddr::V6(_) => "[::]:0".parse::<SocketAddr>().unwrap(),
+            }
+        },
     };
-    info!("bind_addr: {}", peer_addr);
-    match peer_addr {
-        std::net::SocketAddr::V4(_) => {
-            info!("V4");
-        },
-        std::net::SocketAddr::V6(_) => {
-            info!("V6");
-        },
-    }
 
-    // Create the UDP socket backing the QUIC connection, and register it with
-    // the event loop.
-    tokio::net::UdpSocket::bind(bind_addr.parse::<SocketAddr>().unwrap())
-        .await
-        .unwrap()
+    tokio::net::UdpSocket::bind(bind_addr).await.unwrap()
 }
 
 async fn create_layered_socket(
@@ -69,10 +71,10 @@ async fn create_layered_socket(
 }
 
 async fn connect_h3<S: Socket + Send + 'static>(
-    socket: S, peer_addr: SocketAddr, config: &ClientArgs,
+    socket: S, multipath_sockets: Vec<tokio::net::UdpSocket>, peer_addr: SocketAddr, config: &ClientArgs, 
 ) -> (ConnectionIdentifier, ClientTaskSender, JoinHandle<()>) {
     info!("Connecting to {}", peer_addr);
-    let (context, mut task_sender) = ClientConnectionManager::new(socket, config);
+    let (context, mut task_sender) = ClientConnectionManager::new(socket, config, multipath_sockets);
     let main_loop = tokio::spawn(context.main_loop());
     let conn_id = task_sender.connect(peer_addr, None).await.unwrap();
     task_sender.h3_ready(conn_id.clone()).await.unwrap();
@@ -80,26 +82,39 @@ async fn connect_h3<S: Socket + Send + 'static>(
 }
 
 async fn build_proxy_chain(
-    base_socket: UdpSocket, hops: Vec<Url>, args: &ClientArgs,
+    base_socket: UdpSocket, multipath_sockets: Vec<tokio::net::UdpSocket>, hops: Vec<Url>, args: &ClientArgs,
 ) -> Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)> {
-    let mut layered_socket = SocketType::Udp(base_socket);
     let mut hop_contexts = Vec::new();
     let mut hop_iter = hops.iter().peekable();
+    let mut layered_socket;
+    
+    let (conn_id, mut sender, join_handle) =
+	connect_h3(base_socket, multipath_sockets, first_socket_addr(hops.first().unwrap()), args).await;
+
+    if let Some(next_hop) = hop_iter.peek() {
+        layered_socket = create_layered_socket(
+            first_socket_addr(next_hop),
+            &mut sender,
+            conn_id.clone(),
+            args.get_quic_aware_info(),
+        ).await;
+        hop_contexts.push((conn_id, sender, join_handle));
+    } else {
+        hop_contexts.push((conn_id, sender, join_handle));
+	return hop_contexts;
+    }
+    
     while let Some(hop) = hop_iter.next() {
-        let peer_addr = first_socket_addr(hop);
-        let (conn_id, mut sender, join_handle) = match layered_socket {
-            SocketType::Udp(s) => connect_h3(s, peer_addr, args).await,
-            SocketType::Layered(s) => connect_h3(s, peer_addr, args).await,
-        };
+	let peer_addr = first_socket_addr(hop);
+	let (conn_id, mut sender, join_handle) = connect_h3(layered_socket, Vec::new(), peer_addr, args).await;
         if let Some(next_hop) = hop_iter.peek() {
-            let next_layered_socket = create_layered_socket(
+            layered_socket = create_layered_socket(
                 first_socket_addr(next_hop),
                 &mut sender,
                 conn_id.clone(),
                 args.get_quic_aware_info(),
             )
             .await;
-            layered_socket = SocketType::Layered(next_layered_socket);
             hop_contexts.push((conn_id, sender, join_handle));
         } else {
             hop_contexts.push((conn_id, sender, join_handle));
@@ -159,8 +174,21 @@ async fn actual_main() {
     }
 
     let base_hop = hops.first().map(first_socket_addr).unwrap();
-    let base_socket = create_socket(base_hop).await;
-    let mut hop_contexts = build_proxy_chain(base_socket, hops, &args).await;
+    let base_socket = match args.addresses.is_empty() {
+        true => create_socket(None, base_hop).await,
+        false => {
+            let addr = args.addresses.get(0).unwrap();
+            create_socket(Some(*addr), base_hop).await
+        }
+    };
+
+    let mut multipath_sockets: Vec<tokio::net::UdpSocket> = Vec::new();
+    for address in args.addresses.iter().skip(1) { // skip the base socket
+        let socket = create_socket(Some(*address), base_hop).await;
+        multipath_sockets.push(socket);
+    }
+
+    let mut hop_contexts = build_proxy_chain(base_socket, multipath_sockets, hops, &args).await;
     let (conn_id, task_sender, _) = hop_contexts.last_mut().unwrap();
 
     match &args.command {
@@ -238,6 +266,35 @@ async fn actual_main() {
                 .await
                 .unwrap();
             info!("Connect IP established. Keeping it open until you type 'q'");
+            let mut line_reader = BufReader::new(tokio::io::stdin()).lines();
+            if *detach {
+                // halt the main thread regularly
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                }
+            }
+            loop {
+                let line = line_reader.next_line().await.unwrap();
+                info!("Read line: {:?}", line);
+                if let Some(line) = line {
+                    if line.contains('q') {
+                        info!("Stopping programm");
+                        break;
+                    }
+                }
+            }
+        },
+        ClientCommand::ConnectEthernet {
+            detach,
+            ..
+        } => {
+            task_sender
+                .connect_ethernet(
+                    conn_id.clone(),
+                    "/.well-known/masque/ethernet".to_string(),
+                ).await
+                .unwrap();
+            info!("Connect Ethernet established. Keeping it open until you type 'q'");
             let mut line_reader = BufReader::new(tokio::io::stdin()).lines();
             if *detach {
                 // halt the main thread regularly

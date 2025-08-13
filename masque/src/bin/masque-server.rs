@@ -36,6 +36,7 @@ async fn main() {
         args.common_args.pacing,
         Some(args.into()),
         Box::new(server_handler),
+	Vec::new(),
     );
 
     info!("starting event loop");
