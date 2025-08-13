@@ -29,6 +29,12 @@
             rustPlatform.bindgenHook
             llvmPackages.bintools
             libpcap
+            emacs
+	    emacsPackages.rustic
+	    emacsPackages.lsp-mode
+	    emacsPackages.undo-tree
+	    emacsPackages.company
+	    helix
           ];
           #%llvm.bintools llvm.stdenv llvm.libcxxStdenv rustPlatform.bindgenHook  ];
           buildInputs = with pkgs; [  ];
