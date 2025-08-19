@@ -2,6 +2,20 @@
 import argparse
 from pyroute2 import IPRoute, netns
 import subprocess
+import contextlib
+
+def run_in_ns(ns_name, cmd_name, cmd):
+    context_stack = contextlib.ExitStack()
+    
+    outfile = open(cmd_name+"_out", 'w')
+    context_stack.enter_context(outfile)
+    
+    errfile = open(cmd_name+"_err", 'w')
+    context_stack.enter_context(errfile)
+    
+    process = subprocess.Popen(['ip', 'netns', 'exec', ns_name] + cmd, stdout=outfile, stderr=errfile)
+    context_stack.enter_context(process)
+    return context_stack, process
 
 def destroy():
     try:
@@ -36,7 +50,10 @@ def create():
 def run():
 
     # start masque server
+    echo "Starting masque server"
+    server_context, server_handle = run_in_ns("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key"])
     # start masque client
+    server_context, client_handle = run_in_ns("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "connect-ethernet"])
 
     # set IP address for client tap device
     # set IP address for server tap device
