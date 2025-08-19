@@ -19,6 +19,9 @@
           pkgs = import nixpkgs {
             inherit system overlays;
           };
+	  pythonEnv = pkgs.python3.withPackages (python-pkgs: with python-pkgs; [
+	    pyroute2
+	  ]);
           nativeBuildInputs = with pkgs; [
             rust-bin.stable.latest.default
             rust-analyzer
@@ -35,14 +38,14 @@
 	    emacsPackages.undo-tree
 	    emacsPackages.company
 	    helix
+	    pythonEnv
           ];
-          #%llvm.bintools llvm.stdenv llvm.libcxxStdenv rustPlatform.bindgenHook  ];
-          buildInputs = with pkgs; [  ];
+          buildInputs = with pkgs; [];
         in with pkgs;
           {
-            devShells.default = mkShell.override { stdenv = pkgs.clangStdenv; } {
+	  devShells.default = mkShell.override { stdenv = pkgs.clangStdenv; } {
               inherit buildInputs nativeBuildInputs;
-              LIBCLANG_PATH = "${llvmPackages.libclang.lib}/lib";
+	      LIBCLANG_PATH = "${llvmPackages.libclang.lib}/lib";
               BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${llvmPackages.libclang.lib}/lib/clang/${lib.getVersion clang}/include";
             };
           }
