@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 from pyroute2 import IPRoute, netns
+import subprocess
 
 def destroy():
     try:
@@ -28,14 +29,34 @@ def create():
         print("Done")
     except Exception as e:
         print("Something went wrong, cleaning up")
-    finally:
         destroy()
 
     ip.close()
 
+def run():
+
+    # start masque server
+    # start masque client
+
+    # set IP address for client tap device
+    # set IP address for server tap device
+
+    # start tcpdump on client tap
+    # start tcpdump on server tap
+    
+    # start iperf3 server
+    # start iperf3 client
+        
+    with open("test", "w") as out, open("test_err", "w") as err:
+        s_handle= subprocess.Popen(['ip', 'netns', 'exec', 'server', 'ip', 'link', 'list'], stdout=out, stderr=err)
+        s_handle.communicate()
+
+def postprocess():
+    raise Exception
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
-    parser.add_argument('action', choices=["create", "destroy"])
+    parser.add_argument('action', choices=["create", "destroy", "run", "postprocess"])
     args = parser.parse_args()
 
     match args.action:
@@ -43,3 +64,7 @@ if __name__ == "__main__":
             create()
         case "destroy":
             destroy()
+        case "run":
+            run()
+        case "postprocess":
+            postprocess()
