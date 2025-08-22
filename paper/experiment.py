@@ -3,19 +3,55 @@ import argparse
 from pyroute2 import IPRoute, netns
 import subprocess
 import contextlib
+import atexit
+import time
+import signal
 
-def run_in_ns(ns_name, cmd_name, cmd):
-    context_stack = contextlib.ExitStack()
-    
-    outfile = open(cmd_name+"_out", 'w')
-    context_stack.enter_context(outfile)
-    
-    errfile = open(cmd_name+"_err", 'w')
-    context_stack.enter_context(errfile)
-    
-    process = subprocess.Popen(['ip', 'netns', 'exec', ns_name] + cmd, stdout=outfile, stderr=errfile)
-    context_stack.enter_context(process)
-    return context_stack, process
+class NSCommand:
+    def __init__(self, ns_name, cmd_name, cmd):
+        self.ns_name = ns_name
+        self.name = cmd_name
+        
+        self.context_stack = contextlib.ExitStack()
+        
+        outfile = open(cmd_name+"_out", 'w')
+        self.context_stack.enter_context(outfile)
+        
+        errfile = open(cmd_name+"_err", 'w')
+        self.context_stack.enter_context(errfile)
+        
+        self.process = subprocess.Popen(['ip', 'netns', 'exec', ns_name] + cmd, stdout=outfile, stderr=errfile)
+        self.context_stack.enter_context(process)
+
+    def is_alive(self):
+        self.process.poll() is None
+
+    def terminate(self):
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired as e:
+            self.kill()
+        finally:
+            self.context_stack.close()
+
+    def kill(self):
+        self.process.kill()
+        self.process.wait()
+
+class CommandWatcher:
+    def __init__(self):
+        self.commands = {}
+
+    def add(self, cmd):
+        self.commands[cmd.name] = cmd
+
+    def alive(self, cmd):
+        for n, c in self.commands.items():
+            if not c.is_alive():
+                print(f"{n} has died")
+                return false
+        return true
 
 def destroy():
     try:
@@ -47,27 +83,43 @@ def create():
 
     ip.close()
 
-def run():
 
-    # start masque server
-    echo "Starting masque server"
-    server_context, server_handle = run_in_ns("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key"])
-    # start masque client
-    server_context, client_handle = run_in_ns("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "connect-ethernet"])
-
-    # set IP address for client tap device
-    # set IP address for server tap device
-
-    # start tcpdump on client tap
-    # start tcpdump on server tap
+class Experiment:
+    def __init__(self):
+        pass
     
-    # start iperf3 server
-    # start iperf3 client
-        
-    with open("test", "w") as out, open("test_err", "w") as err:
-        s_handle= subprocess.Popen(['ip', 'netns', 'exec', 'server', 'ip', 'link', 'list'], stdout=out, stderr=err)
-        s_handle.communicate()
+    def shutdown(self):
+        self.client_cmd.terminate()
+        self.server_cmd.terminate()
+        print("Exited")
 
+    def run(self):
+        self.watcher = CommandWatcher()
+        # start masque server
+        echo "Starting masque server"
+        self.server_cmd = Command("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key"])
+        self.watcher.add(server_cmd)
+        # start masque client
+        self.client_cmd = Command("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "connect-ethernet"])
+        self.watcher.add(client_cmd)
+
+        # set IP address for client tap device
+        # set IP address for server tap device
+        
+        # start tcpdump on client tap
+        # start tcpdump on server tap
+        
+        # start iperf3 server
+        # start iperf3 client
+        
+        # check commands
+        atexit.register(self.shutdown)
+        signal.signal(signal.SIGTERM, self.shutdown)
+        signal.signal(signal.SIGINT, self.shutdown)
+        while self.watcher.alive():
+            time.sleep(2)
+        self.shutdown()
+        
 def postprocess():
     raise Exception
 
