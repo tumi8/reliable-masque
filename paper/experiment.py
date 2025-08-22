@@ -76,6 +76,14 @@ def create():
         ip.link("set", index=vs0_id, net_ns_fd="server")
         ip.link("set", index=vc0_id, net_ns_fd="client")
         
+        print("Bring interfaces up")
+        ip.link("set", index=vs0_id, state="up")
+        ip.link("set", index=vc0_id, state="up")
+
+        print("Set IP addresses to interfaces")
+        ip.addr("add", index=vs0_id, address="192.168.100.1", prefixlen=24)
+        ip.addr("add", index=vc0_id, address="192.168.100.2", prefixlen=24)
+        
         print("Done")
     except Exception as e:
         print("Something went wrong, cleaning up")
@@ -97,10 +105,10 @@ class Experiment:
         self.watcher = CommandWatcher()
         # start masque server
         echo "Starting masque server"
-        self.server_cmd = Command("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key"])
+        self.server_cmd = Command("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "--listen", "192.168.100.1"])
         self.watcher.add(server_cmd)
         # start masque client
-        self.client_cmd = Command("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "connect-ethernet"])
+        self.client_cmd = Command("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "-", "192.168.100.1" "connect-ethernet"])
         self.watcher.add(client_cmd)
 
         # set IP address for client tap device
