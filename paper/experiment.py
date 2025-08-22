@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from pyroute2 import IPRoute, netns
+from pyroute2 import IPRoute, netns, NetNS
 import subprocess
 import contextlib
 import atexit
@@ -69,24 +69,34 @@ def create():
         
         print("Creating veth pairs")
         ip.link("add", ifname="vs0", kind="veth", peer="vc0")
-        
+
         print("Moving interfaces to namespaces")
-        vs0_id = ip.link_lookup(ifname="vs0")
-        vc0_id = ip.link_lookup(ifname="vc0")
+        vs0_id = ip.link_lookup(ifname="vs0")[0]
+        vc0_id = ip.link_lookup(ifname="vc0")[0]
         ip.link("set", index=vs0_id, net_ns_fd="server")
         ip.link("set", index=vc0_id, net_ns_fd="client")
-        
-        print("Bring interfaces up")
-        ip.link("set", index=vs0_id, state="up")
-        ip.link("set", index=vc0_id, state="up")
 
-        print("Set IP addresses to interfaces")
-        ip.addr("add", index=vs0_id, address="192.168.100.1", prefixlen=24)
-        ip.addr("add", index=vc0_id, address="192.168.100.2", prefixlen=24)
         
+        with NetNS("server") as ns:
+
+            print("Bring server interface up")
+            ns.link("set", ifname="vs0", state="up")
+
+            print("Set IP addresses to server interface")
+            ns.addr("add", index=vs0_id, address="192.168.100.1", prefixlen=24)
+            
+        with NetNS("client") as ns:
+            print("Bring client interface up")
+            ns.link("set", ifname="vc0", state="up")
+
+            print("Set IP addresses to client interface")
+            ns.addr("add", index=vc0_id, address="192.168.100.2", prefixlen=24)
+
+        ip.close()
         print("Done")
     except Exception as e:
         print("Something went wrong, cleaning up")
+        print(e)
         destroy()
 
     ip.close()
@@ -104,10 +114,11 @@ class Experiment:
     def run(self):
         self.watcher = CommandWatcher()
         # start masque server
-        echo "Starting masque server"
+        print("Starting masque server")
         self.server_cmd = Command("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "--listen", "192.168.100.1"])
         self.watcher.add(server_cmd)
         # start masque client
+        print("Starting masque client")
         self.client_cmd = Command("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "-", "192.168.100.1" "connect-ethernet"])
         self.watcher.add(client_cmd)
 
@@ -126,6 +137,7 @@ class Experiment:
         signal.signal(signal.SIGINT, self.shutdown)
         while self.watcher.alive():
             time.sleep(2)
+            print("All programs still running...")
         self.shutdown()
         
 def postprocess():
