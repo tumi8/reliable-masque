@@ -7,51 +7,51 @@ import atexit
 import time
 import signal
 
-class NSCommand:
-    def __init__(self, ns_name, cmd_name, cmd):
-        self.ns_name = ns_name
-        self.name = cmd_name
+# class NSCommand:
+#     def __init__(self, ns_name, cmd_name, cmd):
+#         self.ns_name = ns_name
+#         self.name = cmd_name
         
-        self.context_stack = contextlib.ExitStack()
+#         self.context_stack = contextlib.ExitStack()
         
-        outfile = open(cmd_name+"_out", 'w')
-        self.context_stack.enter_context(outfile)
+#         outfile = open(cmd_name+"_out", 'w')
+#         self.context_stack.enter_context(outfile)
         
-        errfile = open(cmd_name+"_err", 'w')
-        self.context_stack.enter_context(errfile)
+#         errfile = open(cmd_name+"_err", 'w')
+#         self.context_stack.enter_context(errfile)
         
-        self.process = subprocess.Popen(['ip', 'netns', 'exec', ns_name] + cmd, stdout=outfile, stderr=errfile)
-        self.context_stack.enter_context(process)
+#         self.process = subprocess.Popen(['ip', 'netns', 'exec', ns_name] + cmd, shell=True, stdout=outfile, stderr=errfile)
+#         self.context_stack.enter_context(self.process)
 
-    def is_alive(self):
-        self.process.poll() is None
+#     def is_alive(self):
+#         self.process.poll() is None
 
-    def terminate(self):
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired as e:
-            self.kill()
-        finally:
-            self.context_stack.close()
+#     def terminate(self):
+#         self.process.terminate()
+#         try:
+#             self.process.wait(timeout=5)
+#         except subprocess.TimeoutExpired as e:
+#             self.kill()
+#         finally:
+#             self.context_stack.close()
 
-    def kill(self):
-        self.process.kill()
-        self.process.wait()
+#     def kill(self):
+#         self.process.kill()
+#         self.process.wait()
 
-class CommandWatcher:
-    def __init__(self):
-        self.commands = {}
+# class CommandWatcher:
+#     def __init__(self):
+#         self.commands = {}
 
-    def add(self, cmd):
-        self.commands[cmd.name] = cmd
+#     def add(self, cmd):
+#         self.commands[cmd.name] = cmd
 
-    def alive(self, cmd):
-        for n, c in self.commands.items():
-            if not c.is_alive():
-                print(f"{n} has died")
-                return false
-        return true
+#     def alive(self):
+#         for n, c in self.commands.items():
+#             if not c.is_alive():
+#                 print(f"{n} has died")
+#                 return False
+#         return True
 
 def destroy():
     try:
@@ -59,6 +59,8 @@ def destroy():
         netns.remove("client")
     except Exception as e:
         pass
+    finally:
+        print("Network setup has been cleaned succesfully")
 
 def create():
     ip = IPRoute()
@@ -106,21 +108,29 @@ class Experiment:
     def __init__(self):
         pass
     
-    def shutdown(self):
-        self.client_cmd.terminate()
-        self.server_cmd.terminate()
+    def shutdown(self, *args):
+        print("Killing client and server")
+        self.client_handle.terminate()
+        self.server_handle.terminate()
+        
+        print("Waiting for client to terminate")
+        self.client_handle.wait()
+        print("Waiting for server to terminate")
+        self.server_handle.wait()
         print("Exited")
 
     def run(self):
-        self.watcher = CommandWatcher()
         # start masque server
         print("Starting masque server")
-        self.server_cmd = Command("server", "masque_server", ["cargo", "run", "--bin", "masque-server", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "--listen", "192.168.100.1"])
-        self.watcher.add(server_cmd)
+        self.server_handle = subprocess.Popen(
+            "ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > masque_server_out 2> masque_server_err",
+            shell=True)
+
         # start masque client
         print("Starting masque client")
-        self.client_cmd = Command("client", "masque_client", ["cargo", "run", "--bin", "masque-client", "--", "--cert", "quiche/examples/cert.crt", "--key", "quiche/examples/cert.key", "-", "192.168.100.1" "connect-ethernet"])
-        self.watcher.add(client_cmd)
+        self.client_handle = subprocess.Popen(
+            "ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > masque_client_out 2> masque_client_err",
+            shell=True)
 
         # set IP address for client tap device
         # set IP address for server tap device
@@ -132,12 +142,18 @@ class Experiment:
         # start iperf3 client
         
         # check commands
-        atexit.register(self.shutdown)
+        #atexit.register(self.shutdown)
         signal.signal(signal.SIGTERM, self.shutdown)
         signal.signal(signal.SIGINT, self.shutdown)
-        while self.watcher.alive():
+        while True:
             time.sleep(2)
             print("All programs still running...")
+            if self.server_handle.poll() is not None:
+                print("Server terminated")
+                break
+            if self.client_handle.poll() is not None:
+                print("Client terminated")
+                break
         self.shutdown()
         
 def postprocess():
@@ -154,6 +170,7 @@ if __name__ == "__main__":
         case "destroy":
             destroy()
         case "run":
-            run()
+            e = Experiment()
+            e.run()
         case "postprocess":
             postprocess()
