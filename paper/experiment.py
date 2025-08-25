@@ -123,13 +123,17 @@ class Experiment:
         # start masque server
         print("Starting masque server")
         self.server_handle = subprocess.Popen(
-            "ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > masque_server_out 2> masque_server_err",
+            "RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > masque_server_out 2> masque_server_err",
             shell=True)
 
+
+        print("Waiting for server to start")
+        time.sleep(3)
+        
         # start masque client
         print("Starting masque client")
         self.client_handle = subprocess.Popen(
-            "ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > masque_client_out 2> masque_client_err",
+            "RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > masque_client_out 2> masque_client_err",
             shell=True)
 
         # set IP address for client tap device
