@@ -319,7 +319,7 @@ impl<S: Socket> ConnectionManager<S> {
             // }
 
             self.send_packets(buf);
-            self.garbage_collcect_peers();
+            self.garbage_collect_peers();
             if self.server.is_none()
                 && self.quic_peers.is_empty()
                 && self.h3_peers.is_empty()
@@ -591,7 +591,7 @@ impl<S: Socket> ConnectionManager<S> {
     }
 
     // Garbage collect closed connections.
-    fn garbage_collcect_peers(&mut self) {
+    fn garbage_collect_peers(&mut self) {
         fn is_conn_active(conn: &quiche::Connection) -> bool {
             debug!("Collecting garbage");
             if conn.is_closed() {
