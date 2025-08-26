@@ -1,6 +1,5 @@
 use futures::stream::FuturesUnordered;
-use futures::StreamExt;
-
+use futures::{FutureExt, StreamExt};
 use std::net::SocketAddr;
 
 use std::sync::Arc;
@@ -212,13 +211,18 @@ impl<S: Socket> ConnectionManager<S> {
             let timeout = time::sleep(self.get_shortest_timeout());
             let tasks = self.event_handler.task_ready();
             let readable = self.socket.readable();
-
 	    let mut mp_futures = FuturesUnordered::new();
-	    for mp_socket in mp_data_mut.multipath_sockets.iter() {
-		mp_futures.push(mp_socket.readable());
-	    }
-	    let mp_futures_next = mp_futures.next();
+	    let mp_futures_next = if mp_data_mut.multipath_sockets.is_empty() {
+		futures::future::pending().boxed() // never completes
+	    } else {
+
+		for mp_socket in mp_data_mut.multipath_sockets.iter() {
+		    mp_futures.push(mp_socket.readable());
+		}
+		Box::pin(mp_futures.next())
+	    };
 	    
+
             // let mut set = JoinSet::new();
             // let mp_data_mut = mp_data.borrow_mut();
             //     //Arc::get_mut(&mut self.multipath_data).unwrap().get_mut();
