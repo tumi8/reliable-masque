@@ -9,6 +9,7 @@ use masque::identifier::ConnectionIdentifier;
 use masque::session::connect_udp;
 use masque::socket::LayeredSocket;
 use masque::socket::Socket;
+use masque::socket::SocketType;
 use masque::tasks::ClientTaskSender;
 use masque::tasks::GetRequestDataWriter;
 use std::io::Write;
@@ -82,44 +83,34 @@ async fn connect_h3<S: Socket + Send + 'static>(
 }
 
 async fn build_proxy_chain(
-    base_socket: UdpSocket, multipath_sockets: Vec<tokio::net::UdpSocket>, hops: Vec<Url>, args: &ClientArgs,
+    base_socket: UdpSocket, mut multipath_sockets: Vec<tokio::net::UdpSocket>, hops: Vec<Url>, args: &ClientArgs,
 ) -> Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)> {
     let mut hop_contexts = Vec::new();
-    let mut hop_iter = hops.iter().peekable();
-    let mut layered_socket;
-    
-    let (conn_id, mut sender, join_handle) =
-	connect_h3(base_socket, multipath_sockets, first_socket_addr(hops.first().unwrap()), args).await;
 
-    if let Some(next_hop) = hop_iter.peek() {
-        layered_socket = create_layered_socket(
-            first_socket_addr(next_hop),
-            &mut sender,
-            conn_id.clone(),
-            args.get_quic_aware_info(),
-        ).await;
-        hop_contexts.push((conn_id, sender, join_handle));
-    } else {
-        hop_contexts.push((conn_id, sender, join_handle));
-	return hop_contexts;
-    }
-    
+    // first socket is an UDP socket
+    let mut layered_socket = SocketType::Udp(base_socket);
+
+    let mut hop_iter = hops.iter().peekable();
     while let Some(hop) = hop_iter.next() {
 	let peer_addr = first_socket_addr(hop);
-	let (conn_id, mut sender, join_handle) = connect_h3(layered_socket, Vec::new(), peer_addr, args).await;
-        if let Some(next_hop) = hop_iter.peek() {
-            layered_socket = create_layered_socket(
-                first_socket_addr(next_hop),
-                &mut sender,
-                conn_id.clone(),
-                args.get_quic_aware_info(),
-            )
-            .await;
-            hop_contexts.push((conn_id, sender, join_handle));
-        } else {
-            hop_contexts.push((conn_id, sender, join_handle));
-            break;
-        }
+	let (conn_id, mut sender, join_handle) = match layered_socket {
+	    SocketType::Udp(s) => connect_h3(s, multipath_sockets, peer_addr, args).await,
+	    SocketType::Layered(s) => connect_h3(s, multipath_sockets, peer_addr, args).await,
+	};
+	if let Some(next_hop) = hop_iter.peek() {
+	    let next_layered_socket = create_layered_socket(
+		first_socket_addr(next_hop),
+		&mut sender,
+		conn_id.clone(),
+		args.get_quic_aware_info(),
+	    ).await;
+	    multipath_sockets = Vec::new();
+	    layered_socket = SocketType::Layered(next_layered_socket);
+	    hop_contexts.push((conn_id, sender, join_handle));
+	} else {
+	    hop_contexts.push((conn_id, sender, join_handle));
+	    break;
+	}
     }
     hop_contexts
 }
@@ -210,6 +201,7 @@ async fn actual_main() {
             }
         },
         ClientCommand::ConnectUDP { destination } => {
+	    info!("Initiating connect udp");
             let mut layered_socket = create_layered_socket(
                 *destination,
                 task_sender,
@@ -288,6 +280,7 @@ async fn actual_main() {
             detach,
             ..
         } => {
+	    info!("Initiating connect ethernet");
             task_sender
                 .connect_ethernet(
                     conn_id.clone(),
