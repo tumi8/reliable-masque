@@ -747,16 +747,13 @@ impl Http3Connection {
         }
 
         loop {
-            // Check for new H3 Datagrams
-            if let Some(dgram_len) = self.quic_conn.dgram_recv_front_len() {
-                let mut buf = Vec::with_capacity(dgram_len);
-                assert_eq!(self.quic_conn.dgram_recv(&mut buf), Ok(dgram_len));
+	    if let Ok(mut buf) = self.quic_conn.dgram_recv_vec() {
                 let mut b = octets::Octets::with_slice(&mut buf);
                 let flow_id = b.get_varint().unwrap();
                 let data = &b.buf()[b.off()..];
                 debug!(
-                    "Received datagram of size {:?} on stream: {:?}",
-                    dgram_len, flow_id
+                    "Received H3 datagram of payload size {:?} on stream: {:?}",
+                    b.cap(), flow_id
                 );
                 event_handler.handle_h3_dgram(flow_id, &data, self);
                 continue;
