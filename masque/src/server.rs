@@ -155,8 +155,12 @@ impl Http3EventHandler for ServerHandler {
 
     async fn task_ready(&mut self) {
         select! {
-            _ = self.tasks.ready() => (),
-            _ = self.udp_forwarder.recv_ready() => (),
+            _  = self.tasks.ready() => {
+		trace!("Tasks ready");
+	    }
+            _ = self.udp_forwarder.recv_ready() => {
+		trace!("UDP forwarder ready");
+	    }
         }
     }
 

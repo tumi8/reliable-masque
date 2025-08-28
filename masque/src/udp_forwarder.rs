@@ -92,16 +92,24 @@ impl<T: Eq + Hash + Debug + Clone> UdpForwarder<T> {
     }
 
     pub async fn recv_ready(&self) {
-        let mut futures = FuturesUnordered::new();
+	if self.sockets.is_empty() {
+	    // never completes
+	    futures::future::pending::<()>().await;
+	    return;
+	} else {
+            let mut futures = FuturesUnordered::new();
 
-        for socket_ref in self.sockets.iter() {
-            let socket: &UdpSocket = Arc::as_ref(socket_ref);
-            futures.push(Box::pin(socket.readable()));
-        }
+            for socket_ref in self.sockets.iter() {
+		let socket: &UdpSocket = Arc::as_ref(socket_ref);
+		futures.push(Box::pin(socket.readable()));
+            }
 
-        while let Some(_) = futures.next().await {
-            return
-        }
+	    trace!("I have {} UDP recv futures", futures.len());
+
+            while let Some(_) = futures.next().await {
+		return
+            }
+	}
     }
 
     pub fn try_recv_dgram(&self) -> Option<(&T, DatagramPayload)> {
