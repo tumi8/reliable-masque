@@ -136,8 +136,20 @@ class Experiment:
             "RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > masque_client_out 2> masque_client_err",
             shell=True)
 
-        # set IP address for client tap device
+        print("Waiting for masque client to start")
+        time.sleep(1)
+
         # set IP address for server tap device
+        print("Setting IP on server tap device")
+        with NetNS("server") as ns:
+            tap_server_id = ip.link_lookup(ifname="tap0")[0]
+            ns.addr("add", index=tap_server_id, address="192.168.101.1", prefixlen=24)
+
+        # set IP address for client tap device
+        print("Setting IP on client tap device")
+        with NetNS("client") as ns:
+            tap_client_id = ip.link_lookup(ifname="tap_client")[0]
+            ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
         
         # start tcpdump on client tap
         # start tcpdump on server tap
