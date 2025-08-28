@@ -39,6 +39,7 @@
 	    emacsPackages.company
 	    helix
 	    pythonEnv
+	    bat
           ];
           buildInputs = with pkgs; [];
         in with pkgs;
