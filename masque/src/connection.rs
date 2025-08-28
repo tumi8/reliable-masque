@@ -215,113 +215,39 @@ impl<S: Socket> ConnectionManager<S> {
 	    let mp_futures_next = if mp_data_mut.multipath_sockets.is_empty() {
 		futures::future::pending().boxed() // never completes
 	    } else {
-
 		for mp_socket in mp_data_mut.multipath_sockets.iter() {
 		    mp_futures.push(mp_socket.readable());
 		}
 		Box::pin(mp_futures.next())
 	    };
-	    
 
-            // let mut set = JoinSet::new();
-            // let mp_data_mut = mp_data.borrow_mut();
-            //     //Arc::get_mut(&mut self.multipath_data).unwrap().get_mut();
-            // for mp_socket in mp_data_mut.multipath_sockets.iter() {
-            //     //Clet mps = mp_socket.clone();
-            //     set.spawn(async move { mp_socket.readable() });
-            // }
-            // let mp_readable = set.join_next();
             tokio::select! {
-                     _ = readable => {
-                         trace!("recv on main socket");
-                         self.process_socket_events(out, buf);
-                     }
-                     _ = mp_futures_next => {
-                         trace!("recv on multipath socket");
-                         self.process_socket_events(out, buf);
-                     }
-                     _ = timeout => {
-                         self.on_timeout();
-                     }
-                     _ = tasks => {
-                         self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
-                         if self.server.is_none() {
-                             let conn_tasks = self.event_handler.get_connection_tasks();
-                             for (peer_addr, domain, sender) in conn_tasks {
-                                 let conn_id = self.connect_to_server(peer_addr, domain);
-                                 sender.send(conn_id).unwrap();
-                             }
-                         }
-                     }
+                _ = readable => {
+                    trace!("recv on main socket");
+                    self.process_socket_events(out, buf);
+                }
+                _ = mp_futures_next => {
+                    trace!("recv on multipath socket");
+                    self.process_socket_events(out, buf);
+                }
+                _ = timeout => {
+		    trace!("Waking up after timeout");
+                    self.on_timeout();
+                }
+                _ = tasks => {
+		    trace!("Task is ready");
+                    self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
+                    if self.server.is_none() {
+                        let conn_tasks = self.event_handler.get_connection_tasks();
+                        for (peer_addr, domain, sender) in conn_tasks {
+                            let conn_id = self.connect_to_server(peer_addr, domain);
+                            sender.send(conn_id).unwrap();
+                        }
+                    }
+                }
             }
 
-            // let tasks = self.event_handler.task_ready();
-            // let tasks_handle = set.spawn(tasks);
-            // let readable = self.socket.readable();
-            // let readable_handle = set.spawn(readable);
-            // let mp_handles = Vec::new();
-            // for mp_socket in self.multipath_sockets.iter() {
-            // 	mp_handles.push(set.spawn(mp_socket.readable()));
-            // }
-            // let timeout = time::sleep(self.get_shortest_timeout());
-            // let timeout_handle = set.spawn(timeout);
-
-            // match set.join_next_with_id() {
-            // 	Some(Ok((readable_handle.id(), _))) => {
-            // 	    self.process_socket_events(out, buf);
-            // 	},
-            // 	Some(Ok((tasks_handle.id(), _))) => {
-            // 	    self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
-            //         if self.server.is_none() {
-            //             let conn_tasks = self.event_handler.get_connection_tasks();
-            //             for (peer_addr, domain, sender) in conn_tasks {
-            //                 let conn_id = self.connect_to_server(peer_addr, domain);
-            //                 sender.send(conn_id).unwrap();
-            //             }
-            //         }
-            // 	},
-            // 	Some(Ok((timeout_handle.id(), _))) => {
-            // 	    self.on_timeout();
-            // 	},
-            // 	_ => unreachable!(),
-            // }
-
-            //let mut mp_futures = Vec::new();
-            //for mp_socket in self.multipath_sockets.iter() {
-            //	mp_futures.push(Box::pin(mp_socket.readable()));
-            //   }
-            //let all_mp_futures = select_all(mp_futures);
-            //let mut futures = FuturesUnordered::new();
-
-            // let mp_futures: Vec<Pin<Box<dyn Future<Output = Result<(), std::io::Error>>>>> = self.multipath_sockets.iter().map(|mp_socket| Box::pin(mp_socket.readable())).collect();
-            // let mut mp_futures = FuturesUnordered::new();
-            // for multipath_socket in self.multipath_sockets.iter() {
-            //  	mp_futures.push(multipath_socket.readable());
-            // }
-            // let all_mp_futures = mp_futures.next();
-
-            // tokio::select! {
-            //     _ = readable => {
-            //         self.process_socket_events(out, buf);
-            //     }
-            // 	_ = all_mp_futures => {
-            // 	    self.process_socket_events(out, buf);
-            // 	}
-            //     _ = timeout => {
-            //         self.on_timeout();
-            //     }
-            //     _ = tasks => {
-            //         self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
-            //         if self.server.is_none() {
-            //             let conn_tasks = self.event_handler.get_connection_tasks();
-            //             for (peer_addr, domain, sender) in conn_tasks {
-            //                 let conn_id = self.connect_to_server(peer_addr, domain);
-            //                 sender.send(conn_id).unwrap();
-            //             }
-            //         }
-            //     }
-            // }
-
+	    trace!("Fell through");
             self.send_packets(buf);
             self.garbage_collect_peers();
             if self.server.is_none()
