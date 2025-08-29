@@ -109,6 +109,18 @@ class Experiment:
         pass
     
     def shutdown(self, *args):
+        print("Killing iperf3 client and server")
+        self.iperf3_client_handle.terminate()
+        self.iperf3_client_handle.wait()
+        self.iperf3_server_handle.terminate()
+        self.iperf3_server_handle.wait()
+
+        print("Killing tcpdump at client and server tap interfaces")
+        self.tcpdump_client_handle.terminate()
+        self.tcpdump_server_handle.terminate()
+        self.tcpdump_client_handle.wait()
+        self.tcpdump_server_handle.wait()
+        
         print("Killing client and server")
         self.client_handle.terminate()
         self.server_handle.terminate()
@@ -151,11 +163,29 @@ class Experiment:
             tap_client_id = ip.link_lookup(ifname="tap_client")[0]
             ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
         
-        # start tcpdump on client tap
         # start tcpdump on server tap
+        print("Starting tcpdump for server tap interface")
+        self.tcpdump_server_handle = subprocess.Popen(
+            "ip netns exec server tcpdump -w server-tap.pcap -s 128 -i tap0 > tcpdump_server_out 2> tcpdump_server_err",
+            shell=True)
+        # start tcpdump on client tap
+        print("Starting tcpdump for client tap interface")
+        self.tcpdump_client_handle = subprocess.Popen(
+            "ip netns exec client tcpdump -w client-tap.pcap -s 128 -i tap_client > tcdump_client_out 2> tcpdump_client_err",
+            shell=True)
+
+        time.sleep(1)
         
         # start iperf3 server
+        print("Starting iperf3 server")
+        self.iperf3_server_handle = subprocess.Popen(
+            "ip netns exec server iperf3 -s -u --bind 192.168.101.1 > iperf3_server_out 2> iperf3_server_err",
+            shell=True)
         # start iperf3 client
+        print("Starting iperf3 client")
+        self.iperf3_client_handle = subprocess.Popen(
+            "ip netns exec client iperf3 -c 192.168.101.1 -u -b 100K > iperf3_client_out 2> iperf3_client_err",
+            shell=True)
         
         # check commands
         #atexit.register(self.shutdown)

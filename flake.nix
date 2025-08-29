@@ -40,6 +40,8 @@
 	    helix
 	    pythonEnv
 	    bat
+	    tcpdump
+	    iperf
           ];
           buildInputs = with pkgs; [];
         in with pkgs;
