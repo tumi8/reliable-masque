@@ -154,13 +154,13 @@ class Experiment:
         # set IP address for server tap device
         print("Setting IP on server tap device")
         with NetNS("server") as ns:
-            tap_server_id = ip.link_lookup(ifname="tap0")[0]
+            tap_server_id = ns.link_lookup(ifname="tap0")[0]
             ns.addr("add", index=tap_server_id, address="192.168.101.1", prefixlen=24)
 
         # set IP address for client tap device
         print("Setting IP on client tap device")
         with NetNS("client") as ns:
-            tap_client_id = ip.link_lookup(ifname="tap_client")[0]
+            tap_client_id = ns.link_lookup(ifname="tap_client")[0]
             ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
         
         # start tcpdump on server tap
@@ -179,7 +179,7 @@ class Experiment:
         # start iperf3 server
         print("Starting iperf3 server")
         self.iperf3_server_handle = subprocess.Popen(
-            "ip netns exec server iperf3 -s -u --bind 192.168.101.1 > iperf3_server_out 2> iperf3_server_err",
+            "ip netns exec server iperf3 -s > iperf3_server_out 2> iperf3_server_err",
             shell=True)
         # start iperf3 client
         print("Starting iperf3 client")
@@ -188,7 +188,7 @@ class Experiment:
             shell=True)
         
         # check commands
-        #atexit.register(self.shutdown)
+        atexit.register(self.shutdown)
         signal.signal(signal.SIGTERM, self.shutdown)
         signal.signal(signal.SIGINT, self.shutdown)
         while True:
@@ -200,7 +200,6 @@ class Experiment:
             if self.client_handle.poll() is not None:
                 print("Client terminated")
                 break
-        self.shutdown()
         
 def postprocess():
     raise Exception
