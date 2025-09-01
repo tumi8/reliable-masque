@@ -66,7 +66,9 @@ rtshark = "2.4"
 tempfile = "3.6"
 futures = "0.3.30"
 slab = "0.4"
-
+pcap-file = "3.0.0-rc1"
+etherparse = "0.19"
+csv = "1.3.1"
 [lib]
 crate-type = ["lib"]
 
