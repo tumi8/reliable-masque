@@ -1,0 +1,11 @@
+DATAGRAM Frame {
+  Type (i) = 0x30..0x31,
+  [Length (i)],
+  HTTP/3 Datagram {
+    Quarter Stream ID (i),
+    Ethernet Proxying HTTP Datagram Payload {
+      Context ID (i),
+      Payload (..),
+    },
+  }
+}
