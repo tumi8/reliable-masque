@@ -3,7 +3,11 @@ use std::fs::File;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use std::io;
+use std::fmt::Debug;
+use std::ops::Add;
+use std::iter::Sum;
 
+use itertools::Itertools;
 
 use std::convert::TryInto;
 
@@ -41,6 +45,8 @@ fn main() {
     let post = parse_iperf3_pcap(Path::new(&args.post_pcap_file));
 
     let mut csv_writer = csv::Writer::from_writer(io::stdout());
+
+    let mut delays: Vec<u128> = Vec::new();
     
     for (pre_seq, pre_time) in pre.iter() {
 	let dropped = !post.contains_key(pre_seq);
@@ -51,16 +57,45 @@ fn main() {
 	    post_time.as_micros() - pre_time.as_micros()
 	};
 
+	delays.push(delay);
+	
 	let entry = OutEntry {
 	    seq: *pre_seq,
 	    dropped: dropped,
 	    delay_us: delay,
 	};
-
 	csv_writer.serialize(entry).unwrap();
 	csv_writer.flush().unwrap();
     }
-    
+    println!("delays {:?}", delays);
+    cdf(delays);
+}
+
+fn cdf<T>(mut data: Vec<T>) -> Vec<(T, f64)>
+where T: Clone + Ord + Debug + Add + Into<u128> + Sum,
+{
+    let count_elements = data.len();
+    data.sort();
+    let sum: T = data.iter().cloned().sum();
+    let counts: Vec<_> = data.iter().dedup_with_count().collect();
+    let mut cumsum = Vec::new();
+    let mut cumsum_acc = 0;
+    for (count, _) in &counts {
+	cumsum_acc = cumsum_acc + count.clone();
+	cumsum.push(cumsum_acc);
+    }
+    println!("Sum {:?}", sum);
+    println!("counts {:?}", counts);
+
+    println!("cumsum {:?}", cumsum);
+    let mut res = Vec::new();
+    for ((_count, value), cs) in std::iter::zip(counts, cumsum) {
+	let x = value;
+	let y = cs as f64 / count_elements as f64;
+	res.push((x.clone(), y));
+    }
+    println!("{:?}", res);
+    res
 }
 
 fn parse_iperf3_pcap(path: &Path) -> BTreeMap<u32, Duration> {
