@@ -142,7 +142,7 @@ impl ClientCapsuleSession for ConnectIpClientSession {
     }
 
     fn on_send_datagram(
-        &self, mut dgram: crate::tasks::DatagramPayload,
+        &mut self, mut dgram: crate::tasks::DatagramPayload,
         context: client::SharedContext,
     ) -> super::SessionResult<()> {
         dgram.prepend_context_id(0);
@@ -198,7 +198,7 @@ impl ServerCapsuleSession for ConnectIpServerSession {
     }
 
     fn on_send_datagram(
-        &self, mut dgram: crate::tasks::DatagramPayload,
+        &mut self, mut dgram: crate::tasks::DatagramPayload,
         context: server::SharedContext, _: &mut dyn Socket,
     ) -> super::SessionResult<()> {
         dgram.prepend_context_id(0);

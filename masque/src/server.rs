@@ -107,6 +107,8 @@ pub struct ServerHandler {
     udp_forwarder: UdpForwarder<StreamIdentifier>,
     quic_aware_mappings: QuicAwareConnIDMappings,
     ip_forwarder: IpProxy,
+
+    use_capsules: bool,
 }
 
 #[async_trait]
@@ -241,7 +243,7 @@ impl Http3EventHandler for ServerHandler {
 }
 
 impl ServerHandler {
-    pub fn new(ip_addr: Ipv4Addr) -> (ServerHandler, ServerTaskSender) {
+    pub fn new(ip_addr: Ipv4Addr, use_capsules: bool) -> (ServerHandler, ServerTaskSender) {
         let mut ip_forwarder = IpProxy::default();
         let (sender, tasks) = unbounded_channel::<ServerTask>();
         if let Err(e) = ip_forwarder.create_tun_device(
@@ -260,6 +262,8 @@ impl ServerHandler {
                 udp_forwarder: UdpForwarder::new(),
                 quic_aware_mappings: Default::default(),
                 ip_forwarder,
+
+		use_capsules
             },
             ServerTaskSender::new(sender),
         )
@@ -377,7 +381,7 @@ impl ServerHandler {
                 return;
             }
 	    if self
-		.setup_connect_ethernet(&pseudo_headers, stream_id, client)
+		.setup_connect_ethernet(&pseudo_headers, stream_id, client, self.use_capsules)
 		.is_some()
 	    {
 		return;
@@ -495,7 +499,8 @@ impl ServerHandler {
     }
 
     fn setup_connect_ethernet(&mut self, pseudo_headers: &RequestPseudoHeaders, stream_id: u64,
-                              client: &mut Http3Connection) -> Option<()> {
+                              client: &mut Http3Connection, use_capsules: bool,
+    ) -> Option<()> {
         dbg!("setup_connect_ethernet");
 
         // check headers
@@ -536,6 +541,7 @@ impl ServerHandler {
             Box::new(ConnectEthernetServerSession::new(
                 stream_id,
                 shared_context!(self, client),
+		use_capsules,
             )),
         );
 

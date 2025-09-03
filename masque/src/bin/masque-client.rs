@@ -72,10 +72,11 @@ async fn create_layered_socket(
 }
 
 async fn connect_h3<S: Socket + Send + 'static>(
-    socket: S, multipath_sockets: Vec<tokio::net::UdpSocket>, peer_addr: SocketAddr, config: &ClientArgs, 
+    socket: S, multipath_sockets: Vec<tokio::net::UdpSocket>, peer_addr: SocketAddr, config: &ClientArgs,
+    use_capsules: bool
 ) -> (ConnectionIdentifier, ClientTaskSender, JoinHandle<()>) {
     info!("Connecting to {}", peer_addr);
-    let (context, mut task_sender) = ClientConnectionManager::new(socket, config, multipath_sockets);
+    let (context, mut task_sender) = ClientConnectionManager::new(socket, config, multipath_sockets, use_capsules);
     let main_loop = tokio::spawn(context.main_loop());
     let conn_id = task_sender.connect(peer_addr, None).await.unwrap();
     task_sender.h3_ready(conn_id.clone()).await.unwrap();
@@ -84,6 +85,7 @@ async fn connect_h3<S: Socket + Send + 'static>(
 
 async fn build_proxy_chain(
     base_socket: UdpSocket, mut multipath_sockets: Vec<tokio::net::UdpSocket>, hops: Vec<Url>, args: &ClientArgs,
+    use_capsules: bool,
 ) -> Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)> {
     let mut hop_contexts = Vec::new();
 
@@ -94,8 +96,8 @@ async fn build_proxy_chain(
     while let Some(hop) = hop_iter.next() {
 	let peer_addr = first_socket_addr(hop);
 	let (conn_id, mut sender, join_handle) = match layered_socket {
-	    SocketType::Udp(s) => connect_h3(s, multipath_sockets, peer_addr, args).await,
-	    SocketType::Layered(s) => connect_h3(s, multipath_sockets, peer_addr, args).await,
+	    SocketType::Udp(s) => connect_h3(s, multipath_sockets, peer_addr, args, use_capsules).await,
+	    SocketType::Layered(s) => connect_h3(s, multipath_sockets, peer_addr, args, use_capsules).await,
 	};
 	if let Some(next_hop) = hop_iter.peek() {
 	    let next_layered_socket = create_layered_socket(
@@ -179,7 +181,7 @@ async fn actual_main() {
         multipath_sockets.push(socket);
     }
 
-    let mut hop_contexts = build_proxy_chain(base_socket, multipath_sockets, hops, &args).await;
+    let mut hop_contexts = build_proxy_chain(base_socket, multipath_sockets, hops, &args, args.common_args.capsules).await;
     let (conn_id, task_sender, _) = hop_contexts.last_mut().unwrap();
 
     match &args.command {

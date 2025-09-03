@@ -199,6 +199,8 @@ pub struct ClientHandler {
     peer_contexts: HashMap<ConnectionIdentifier, PeerContext>,
 
     mtu: Option<i32>,
+
+    use_capsules: bool,
 }
 
 #[async_trait]
@@ -361,7 +363,7 @@ impl Http3EventHandler for ClientHandler {
 }
 
 impl ClientHandler {
-    pub fn new(args: &args::ClientArgs) -> (ClientHandler, ClientTaskSender) {
+    pub fn new(args: &args::ClientArgs, use_capsules: bool) -> (ClientHandler, ClientTaskSender) {
 	let mtu = match args.command {
 	    args::ClientCommand::ConnectIP{mtu, ..} => Some(mtu),
 	    args::ClientCommand::ConnectEthernet{mtu, ..} => Some(mtu),
@@ -385,6 +387,7 @@ impl ClientHandler {
 
                 peer_contexts: HashMap::new(),
                 mtu,
+		use_capsules,
             },
             ClientTaskSender::new(sender),
         )
@@ -598,6 +601,7 @@ impl ClientHandler {
                     path,
                     shared_context!(self, peer, socket),
                     self.mtu,
+		    self.use_capsules,
                 )
                     .unwrap();
                 // create new TAP interface somewhere here, after connection and new stream is created

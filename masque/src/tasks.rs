@@ -119,6 +119,10 @@ impl DatagramPayload {
     pub fn prepend_flow_id(&mut self, flow_id: u64) {
         self.prepend_varint(flow_id);
     }
+
+    pub fn get_vec(self) -> Vec<u8> {
+	self.payload
+    }
 }
 
 impl AsRef<[u8]> for DatagramPayload {

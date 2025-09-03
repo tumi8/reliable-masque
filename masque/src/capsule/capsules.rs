@@ -40,6 +40,8 @@ pub enum CapsuleStreamType {
     ConnectUDP,
     /// Connect IP capsule stream. See https://datatracker.ietf.org/doc/draft-ietf-masque-connect-ip/04/
     ConnectIP,
+    /// Connect ETHERNET capsule stream
+    ConnectEthernet,
 }
 
 fn decode_ipaddr(ip_version: u8, b: &mut Octets) -> Result<IpAddr> {

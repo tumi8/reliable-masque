@@ -34,6 +34,9 @@ pub struct CommonArgs {
     /// Maximum number of active Connection IDs
     #[arg(long, default_value_t = 2)]
     pub active_connection_id_limit: u64,
+    #[arg(short, long, default_value = "false")]
+    /// Use Stream capsules instead of H3 datagrams
+    pub capsules: bool,
 }
 
 impl HttpQuicConfigProvider for CommonArgs {

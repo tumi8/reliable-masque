@@ -29,7 +29,7 @@ async fn main() {
     };
     info!("listening on {:}", socket.local_addr().unwrap());
 
-    let (server_handler, mut _task_sender) = ServerHandler::new(args.ip_addr);
+    let (server_handler, mut _task_sender) = ServerHandler::new(args.ip_addr, args.common_args.capsules);
     let context = ConnectionManager::new(
         socket,
         Box::new(args.clone()),

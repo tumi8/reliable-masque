@@ -858,8 +858,9 @@ impl<S: Socket> ClientConnectionManager<S> {
     pub fn new(
         socket: S, config: &args::ClientArgs,
         multipath_sockets: Vec<tokio::net::UdpSocket>,
+	use_capsules: bool
     ) -> (Self, ClientTaskSender) {
-        let (event_handler, task_sender) = ClientHandler::new(config);
+        let (event_handler, task_sender) = ClientHandler::new(config, use_capsules);
         let base = ConnectionManager::new(
             socket,
             Box::new(config.clone()),

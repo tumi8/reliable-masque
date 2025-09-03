@@ -144,9 +144,13 @@ impl Stream {
             .send_body(&mut peer.quic_conn, self.id, &buf, false)
         {
             Ok(written) => {
+		// this might panic in practice
                 assert_eq!(written, capsule_length);
             },
-            Err(h3::Error::Done) => todo!(),
+            Err(h3::Error::Done) => {
+		warn!("Could not send capsule, stream might be blocked");
+		return Err(h3::Error::Done);
+	    },
             Err(e) => return Err(e),
         }
         Ok(())

@@ -239,7 +239,7 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
     }
 
     fn on_send_datagram(
-        &self, mut dgram: DatagramPayload, context: client::SharedContext,
+        &mut self, mut dgram: DatagramPayload, context: client::SharedContext,
     ) -> SessionResult<()> {
         if send_with_virtual_conn_id(
             dgram.as_mut(),
@@ -499,7 +499,7 @@ impl ServerCapsuleSession for ConnectUdpServerSession {
     }
 
     fn on_send_datagram(
-        &self, mut dgram: DatagramPayload, context: server::SharedContext,
+        &mut self, mut dgram: DatagramPayload, context: server::SharedContext,
         socket: &mut dyn Socket,
     ) -> SessionResult<()> {
         let stream_id =

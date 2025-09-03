@@ -102,7 +102,7 @@ pub trait ClientCapsuleSession: Send + Debug {
     ) -> SessionResult<()>;
     fn on_datagram(&self, dgram: &[u8]) -> SessionResult<()>;
     fn on_send_datagram(
-        &self, dgram: DatagramPayload, context: client::SharedContext,
+        &mut self, dgram: DatagramPayload, context: client::SharedContext,
     ) -> SessionResult<()>;
     fn on_close(self: Box<Self>, graceful: bool, context: client::SharedContext);
     fn on_capsule(
@@ -144,7 +144,7 @@ pub trait ServerCapsuleSession: Send + Debug {
         &mut self, dgram: &[u8], context: &server::SharedContext,
     ) -> SessionResult<()>;
     fn on_send_datagram(
-        &self, dgram: DatagramPayload, context: server::SharedContext,
+        &mut self, dgram: DatagramPayload, context: server::SharedContext,
         socket: &mut dyn Socket,
     ) -> SessionResult<()>;
     fn on_close(self: Box<Self>, graceful: bool, context: server::SharedContext);

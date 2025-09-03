@@ -1,4 +1,3 @@
-use crate::capsule::capsules::AddressRange;
 use crate::capsule::capsules::Capsule;
 use crate::capsule::stream::Stream;
 use tokio::sync::oneshot::Sender;
@@ -21,12 +20,14 @@ pub struct ConnectEthernetClientSession {
     capsule_stream_confirmed: bool,
     capsule_stream: Stream,
     ethernet_proxy: EthernetProxy,
+    use_capsules: bool,
 }
 
 impl ConnectEthernetClientSession {
     pub fn new(
         response_sender: Sender<u64>, path: String,
         context: client::SharedContext, mtu: Option<i32>,
+	use_capsules: bool,
     ) -> SessionResult<Self> {
         let pseudo_headers =
             RequestPseudoHeaders::connect_ethernet(path, "127.0.0.1".to_string());
@@ -40,12 +41,7 @@ impl ConnectEthernetClientSession {
 
         let capsule_stream = Stream::new(stream_id);
         ethernet_proxy.set_mtu(mtu);
-        // if let Some(addr) = preferred_address_range {
-        //     capsule_stream.send_capsule(
-        //         context.peer,
-        //         ip_proxy.get_address_request_capsule(&[addr]),
-        //     )?;
-        // }
+
         response_sender.send(stream_id).ok();
         let stream_id =
             StreamIdentifier::new(context.peer.conn_id.clone(), stream_id);
@@ -54,6 +50,7 @@ impl ConnectEthernetClientSession {
             capsule_stream_confirmed: false,
             capsule_stream,
             ethernet_proxy,
+	    use_capsules,
         })
     }
 }
@@ -89,7 +86,7 @@ impl ClientCapsuleSession for ConnectEthernetClientSession {
 
     fn on_datagram(&self, dgram: &[u8]) -> super::SessionResult<()> {
         if dgram.is_empty() || dgram[0] != 0 {
-            warn!("Received datagarm with invalid context id.");
+            warn!("Received datagram with invalid context id.");
             return Ok(());
         }
         self.ethernet_proxy.on_datagram(&dgram[1..], &self.stream_id);
@@ -110,34 +107,9 @@ impl ClientCapsuleSession for ConnectEthernetClientSession {
         &mut self, capsule: Capsule, _context: &mut client::SharedContext,
     ) -> super::SessionResult<()> {
         match capsule {
-            Capsule::AddressAssign { addresses: _ } => {
-                warn!("REMOVED: connect-ethernet doesn't have this function");
-
-                // > remove
-                // if addresses.len() != 1 {
-                //     warn!("Received more than one address or no address at all!");
-                //     return Err(super::SessionError::ProtocolError {
-                //         description:
-                //             "Received more than one address or no address at all!"
-                //                 .into(),
-                //     });
-                // }
-                // let address = addresses[0].ip_address;
-                // self.ethernet_proxy.create_tap_device(
-                //     false,
-                //     ClientTaskSender::new(context.sender_copy.clone()),
-                // )?;
-                // self.ethernet_proxy.on_address_assign(addresses);
-                // < remove
-
-            },
-            Capsule::RouteAdvertisment { routes: _ } =>
-                {
-                    warn!("REMOVED: connect-ethernet doesn't have this function");
-                    // > remove
-                    // self.ip_proxy.on_route_advertisment(routes, &self.stream_id)
-                    // < remove
-                },
+	    Capsule::Datagram { payload } => {
+		self.on_datagram(&payload)?;
+	    },
             _ => {
                 warn!("Received unknown capsule");
             },
@@ -152,12 +124,25 @@ impl ClientCapsuleSession for ConnectEthernetClientSession {
     }
 
     fn on_send_datagram(
-        &self, mut dgram: crate::tasks::DatagramPayload,
-        context: client::SharedContext,
+        &mut self, mut dgram: crate::tasks::DatagramPayload,
+        mut context: client::SharedContext,
     ) -> super::SessionResult<()> {
-        dgram.prepend_context_id(0);
-        context.peer.send_dgram(&self.stream_id, dgram);
-        Ok(())
+	if self.use_capsules {
+	    let capsule = Capsule::Datagram{ payload: dgram.get_vec() };
+	    match self.capsule_stream.send_capsule(&mut context.peer, capsule) {
+		Ok(()) => {
+		    debug!("Sent H3 datagram capsule");
+		},
+		Err(e) => {
+		    warn!("Failed to send capsule");
+		    return Err(super::SessionError::H3Error { err: e });
+		}
+	    }
+	} else {
+            dgram.prepend_context_id(0);
+            context.peer.send_dgram(&self.stream_id, dgram);
+	}
+	Ok(())
     }
 }
 
@@ -166,10 +151,13 @@ pub struct ConnectEthernetServerSession {
     stream_id: StreamIdentifier,
     capsule_stream: Stream,
     ethernet_proxy: EthernetProxy,
+    use_capsules: bool,
 }
 
 impl ConnectEthernetServerSession {
-    pub fn new(stream_id: u64, context: server::SharedContext) -> Self {
+    pub fn new(stream_id: u64, context: server::SharedContext,
+	       use_capsules: bool,
+    ) -> Self {
         let mut ethernet_proxy = EthernetProxy::default();
 
         let stream_identifier = StreamIdentifier::new(
@@ -189,6 +177,7 @@ impl ConnectEthernetServerSession {
             stream_id: stream_identifier.clone(),
             capsule_stream: Stream::new(stream_id),
             ethernet_proxy,
+	    use_capsules,
         }
     }
 }
@@ -207,7 +196,7 @@ impl ServerCapsuleSession for ConnectEthernetServerSession {
         &mut self, dgram: &[u8], _context: &server::SharedContext,
     ) -> super::SessionResult<()> {
         if dgram.is_empty() || dgram[0] != 0 {
-            warn!("Received datagarm with invalid context id.");
+            warn!("Received datagram with invalid context id.");
             return Ok(());
         }
         trace!(
@@ -220,13 +209,27 @@ impl ServerCapsuleSession for ConnectEthernetServerSession {
         Ok(())
     }
 
+    /// Sends datagram as an H3 Datagram or within a Capsule
     fn on_send_datagram(
-        &self, mut dgram: crate::tasks::DatagramPayload,
-        context: server::SharedContext, _: &mut dyn Socket,
+        &mut self, mut dgram: crate::tasks::DatagramPayload,
+        mut context: server::SharedContext, _: &mut dyn Socket,
     ) -> super::SessionResult<()> {
         dgram.prepend_context_id(0);
-        debug!("Sending ethernet dgram {:02X?}", dgram);
-        context.peer.send_dgram(&self.stream_id, dgram);
+	if self.use_capsules {
+	    let capsule = Capsule::Datagram{ payload: dgram.get_vec() };
+	    match self.capsule_stream.send_capsule(&mut context.peer, capsule) {
+		Ok(()) => {
+		    debug!("Sent H3 datagram capsule");
+		},
+		Err(e) => {
+		    warn!("Failed to send capsule");
+		    return Err(super::SessionError::H3Error { err: e });
+		}
+	    }
+	} else {
+            debug!("Sending ethernet QUIC dgram {:02X?}", dgram);
+            context.peer.send_dgram(&self.stream_id, dgram);
+	}
         Ok(())
     }
 
@@ -245,33 +248,9 @@ impl ServerCapsuleSession for ConnectEthernetServerSession {
         &mut self, capsule: Capsule, context: &mut server::SharedContext,
     ) -> super::SessionResult<()> {
         match capsule {
-            // > remove
-            Capsule::AddressRequest { addresses } => {
-                warn!("REMOVED AddressRequest: connect-ethernet doesn't have this function");
-                let addresses =
-                    context.ip_forwarder.get_assigned_addresses(&addresses);
-                let address = addresses[0].ip_address;
-                context.ip_forwarder.on_route_advertisment(
-                    vec![AddressRange {
-                        ip_version: 4,
-                        start_address: address,
-                        end_address: address,
-                        ip_protocol: 0,
-                    }],
-                    &self.stream_id,
-                );
-                self.capsule_stream
-                    .send_capsule(context.peer, Capsule::AddressAssign {
-                        addresses,
-                    })?;
-                self.capsule_stream.send_capsule(
-                    context.peer,
-                    Capsule::RouteAdvertisment {
-                        routes: vec![Default::default()],
-                    },
-                )?
-            },
-            // < remove
+	    Capsule::Datagram { payload } => {
+		self.on_datagram(&payload, context)?;
+	    },
             _ => {
                 warn!("Unknown or unexpected capsule: {:?}, ignoring!", capsule);
             },
