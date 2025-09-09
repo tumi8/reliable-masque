@@ -1,57 +1,92 @@
 #!/usr/bin/env python3
 import argparse
+
 from pyroute2 import IPRoute, netns, NetNS
+
 import subprocess
 import contextlib
 import atexit
 import time
 import signal
+from enum import Enum
+import pathlib
 
-# class NSCommand:
-#     def __init__(self, ns_name, cmd_name, cmd):
-#         self.ns_name = ns_name
-#         self.name = cmd_name
-        
-#         self.context_stack = contextlib.ExitStack()
-        
-#         outfile = open(cmd_name+"_out", 'w')
-#         self.context_stack.enter_context(outfile)
-        
-#         errfile = open(cmd_name+"_err", 'w')
-#         self.context_stack.enter_context(errfile)
-        
-#         self.process = subprocess.Popen(['ip', 'netns', 'exec', ns_name] + cmd, shell=True, stdout=outfile, stderr=errfile)
-#         self.context_stack.enter_context(self.process)
+import numpy as np
 
-#     def is_alive(self):
-#         self.process.poll() is None
+import csv
 
-#     def terminate(self):
-#         self.process.terminate()
-#         try:
-#             self.process.wait(timeout=5)
-#         except subprocess.TimeoutExpired as e:
-#             self.kill()
-#         finally:
-#             self.context_stack.close()
+class DuT(Enum):
+    wireguard = 1
+    openvpn = 2
+    datagrams = 3
+    streams = 4
+    fec = 5
+    multipath = 6
+    masquepaths = 7
 
-#     def kill(self):
-#         self.process.kill()
-#         self.process.wait()
 
-# class CommandWatcher:
-#     def __init__(self):
-#         self.commands = {}
+def cdf(data):
+    dat = np.array(data)
+    x, CDF_counts = np.unique(dat, return_counts = True)
+    y = np.cumsum(CDF_counts)/np.sum(CDF_counts)
+    return [ {'x': x, 'y': y} for x, y in zip(x, y) ]
 
-#     def add(self, cmd):
-#         self.commands[cmd.name] = cmd
+def get_cdf_csv(infile):
+    delays = []
+    with open(infile) as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            delays.append(row['delay_us'])
+    return cdf(delays)
 
-#     def alive(self):
-#         for n, c in self.commands.items():
-#             if not c.is_alive():
-#                 print(f"{n} has died")
-#                 return False
-#         return True
+def write_cdf_csv(cdf_data, outfile):
+    with open(outfile, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames = ['x', 'y'])
+        writer.writeheader()
+        for row in cdf_delays:
+            writer.writerow(row)
+            
+def x_tick_label(x_offset):
+    return 10.0**x_offset
+
+def x_tick_percentile(p):
+    return 100.0 - x_tick_value(p) * 100.0
+
+def find_y(vals, ratio):
+    for v in vals:
+        if v['y'] >= ratio:
+            return {
+                'y': v['x'],
+                'percentile': 1.0 - v['y'],
+            }
+    return None
+            
+def hdr(cdf_data, exponent_max=7):
+    ret = []
+    for i in range(1, exponent_max * 100, 1):
+        x_pos = i * 0.01
+        x_exponent = -x_pos
+        x_tick_val = x_tick_value(x_exponent)
+        ratio = 1 - x_tick_val
+        x_tick_label = x_tick_percentile(x_exponent)
+        plot = find_y(cdf_data, ratio)
+        ret.append(
+            {
+                'x': x_pos,
+                'x_tick_val': x_tick_val,
+                'x_tick_label': x_tick_label,
+                'y': plot['y']
+            }
+        )
+    return ret
+
+def write_hdr_csv(hdr_data, path):
+    with open(path, 'w', newline='') as csvfile:
+        w = csv.DictWriter(csvfile, fieldnames=['x', 'y', 'x_tick_val', 'x_tick_label'])
+        w.writeheader()
+        for row in hdr_data:
+            w.writerow(row)
+
 
 def destroy():
     try:
@@ -105,8 +140,23 @@ def create():
 
 
 class Experiment:
-    def __init__(self):
-        pass
+    def __init__(self, kind):
+        print(f"Running experiment with dut {kind}")
+
+        self.kind = kind
+        self.outpath = pathlib.Path("./", "results", self.kind)
+        self.outpath.mkdir(parents=True, exist_ok=True)
+        
+        match self.kind:
+            case DuT.datagrams:
+                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+            case DuT.streams:
+                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 --capsules > {self.outpath}/masque_server_out 2> {self.outpatu}/masque_server_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 --capsules connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+            case _:
+                raise ValueError("not yet implemented")
+        
     
     def shutdown(self, *args):
         print("Killing iperf3 client and server")
@@ -135,7 +185,7 @@ class Experiment:
         # start masque server
         print("Starting masque server")
         self.server_handle = subprocess.Popen(
-            "RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > masque_server_out 2> masque_server_err",
+            self.server_command,
             shell=True)
 
 
@@ -145,7 +195,7 @@ class Experiment:
         # start masque client
         print("Starting masque client")
         self.client_handle = subprocess.Popen(
-            "RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > masque_client_out 2> masque_client_err",
+            self.client_command,
             shell=True)
 
         print("Waiting for masque client to start")
@@ -166,12 +216,12 @@ class Experiment:
         # start tcpdump on server tap
         print("Starting tcpdump for server tap interface")
         self.tcpdump_server_handle = subprocess.Popen(
-            "ip netns exec server tcpdump -w server-tap.pcap -s 128 -i tap0 > tcpdump_server_out 2> tcpdump_server_err",
+            f"ip netns exec server tcpdump -w server-tap.pcap -s 128 -i tap0 > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
             shell=True)
         # start tcpdump on client tap
         print("Starting tcpdump for client tap interface")
         self.tcpdump_client_handle = subprocess.Popen(
-            "ip netns exec client tcpdump -w client-tap.pcap -s 128 -i tap_client > tcdump_client_out 2> tcpdump_client_err",
+            f"ip netns exec client tcpdump -w client-tap.pcap -s 128 -i tap_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",
             shell=True)
 
         time.sleep(1)
@@ -179,12 +229,12 @@ class Experiment:
         # start iperf3 server
         print("Starting iperf3 server")
         self.iperf3_server_handle = subprocess.Popen(
-            "ip netns exec server iperf3 -s > iperf3_server_out 2> iperf3_server_err",
+            f"ip netns exec server iperf3 -s > {self.outpath}/iperf3_server_out 2> {self.outpath}/iperf3_server_err",
             shell=True)
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            "ip netns exec client iperf3 -c 192.168.101.1 -u -b 100K > iperf3_client_out 2> iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.101.1 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
         
         # check commands
@@ -201,21 +251,36 @@ class Experiment:
                 print("Client terminated")
                 break
         
-def postprocess():
-    raise Exception
+    def postprocess(self):
+        print("Analyzing pcaps and extracting delay information")
+        subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tap.pcap {self.outpath}/server-tap.pcap > {self.outpath} > {self.outpath}/frame_delay.csv", shell=True).wait()
+
+        print("Calculating CDF plot data")
+        cdf_data = get_cdf_csv(self.outpath / "frame_delay.csv")
+        print("Writing CDF to file")
+        write_cdf_csv(cdf_data, self.outpath / "delay_cdf.csv")
+        print("Calculating HDR plot data")
+        hdr_data = hdr(cdf_data)
+        print("Writing HDR to file")
+        write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
     parser.add_argument('action', choices=["create", "destroy", "run", "postprocess"])
+    parser.add_argument('dut', choices=DuT.__members__.keys())
     args = parser.parse_args()
 
+    printf("Creating experiment")
+    e = Experiment(args.dut)
+    
     match args.action:
         case "create":
             create()
         case "destroy":
             destroy()
         case "run":
-            e = Experiment()
+            printf("Running experiment")
             e.run()
         case "postprocess":
-            postprocess()
+            printf("Running postprocessing")
+            e.postprocess()
