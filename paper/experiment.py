@@ -88,57 +88,6 @@ def write_hdr_csv(hdr_data, path):
             w.writerow(row)
 
 
-def destroy():
-    try:
-        netns.remove("server")
-        netns.remove("client")
-    except Exception as e:
-        pass
-    finally:
-        print("Network setup has been cleaned succesfully")
-
-def create():
-    ip = IPRoute()
-    try:
-        print("Creating namespaces...")
-        netns.create("server")
-        netns.create("client")
-        
-        print("Creating veth pairs")
-        ip.link("add", ifname="vs0", kind="veth", peer="vc0")
-
-        print("Moving interfaces to namespaces")
-        vs0_id = ip.link_lookup(ifname="vs0")[0]
-        vc0_id = ip.link_lookup(ifname="vc0")[0]
-        ip.link("set", index=vs0_id, net_ns_fd="server")
-        ip.link("set", index=vc0_id, net_ns_fd="client")
-
-        
-        with NetNS("server") as ns:
-
-            print("Bring server interface up")
-            ns.link("set", ifname="vs0", state="up")
-
-            print("Set IP addresses to server interface")
-            ns.addr("add", index=vs0_id, address="192.168.100.1", prefixlen=24)
-            
-        with NetNS("client") as ns:
-            print("Bring client interface up")
-            ns.link("set", ifname="vc0", state="up")
-
-            print("Set IP addresses to client interface")
-            ns.addr("add", index=vc0_id, address="192.168.100.2", prefixlen=24)
-
-        ip.close()
-        print("Done")
-    except Exception as e:
-        print("Something went wrong, cleaning up")
-        print(e)
-        destroy()
-
-    ip.close()
-
-
 class Experiment:
     def __init__(self, kind):
         print(f"Running experiment with dut {kind}")
@@ -156,7 +105,56 @@ class Experiment:
                 self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 --capsules connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
             case _:
                 raise ValueError("not yet implemented")
-        
+
+    def destroy_network(self):
+        try:
+            netns.remove("server")
+            netns.remove("client")
+        except Exception as e:
+            pass
+        finally:
+            print("Network setup has been cleaned succesfully")
+
+    def create_network(self):
+        ip = IPRoute()
+        try:
+            print("Creating namespaces...")
+            netns.create("server")
+            netns.create("client")
+
+            print("Creating veth pairs")
+            ip.link("add", ifname="vs0", kind="veth", peer="vc0")
+
+            print("Moving interfaces to namespaces")
+            vs0_id = ip.link_lookup(ifname="vs0")[0]
+            vc0_id = ip.link_lookup(ifname="vc0")[0]
+            ip.link("set", index=vs0_id, net_ns_fd="server")
+            ip.link("set", index=vc0_id, net_ns_fd="client")
+
+
+            with NetNS("server") as ns:
+
+                print("Bring server interface up")
+                ns.link("set", ifname="vs0", state="up")
+
+                print("Set IP addresses to server interface")
+                ns.addr("add", index=vs0_id, address="192.168.100.1", prefixlen=24)
+
+            with NetNS("client") as ns:
+                print("Bring client interface up")
+                ns.link("set", ifname="vc0", state="up")
+
+                print("Set IP addresses to client interface")
+                ns.addr("add", index=vc0_id, address="192.168.100.2", prefixlen=24)
+
+            ip.close()
+            print("Done")
+        except Exception as e:
+            print("Something went wrong, cleaning up")
+            print(e)
+            destroy()
+
+        ip.close()
     
     def shutdown(self, *args):
         print("Killing iperf3 client and server")
@@ -275,9 +273,9 @@ if __name__ == "__main__":
     
     match args.action:
         case "create":
-            create()
+            e.create_network()
         case "destroy":
-            destroy()
+            e.destroy_network()
         case "run":
             printf("Running experiment")
             e.run()
