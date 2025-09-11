@@ -89,14 +89,14 @@ def write_hdr_csv(hdr_data, path):
 
 
 class Experiment:
-    def __init__(self, kind):
-        print(f"Running experiment with dut {kind}")
+    def __init__(self, dut):
+        print(f"Running experiment with dut {dut}")
 
-        self.kind = kind
-        self.outpath = pathlib.Path("./", "results", self.kind)
+        self.dut = dut
+        self.outpath = pathlib.Path("./", "results", self.dut)
         self.outpath.mkdir(parents=True, exist_ok=True)
         
-        match self.kind:
+        match self.dut:
             case DuT.datagrams:
                 self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
                 self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
