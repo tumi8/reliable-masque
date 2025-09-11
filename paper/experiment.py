@@ -17,14 +17,28 @@ import csv
 
 class DuT(Enum):
     wireguard = 1
-    openvpn = 2
-    datagrams = 3
-    streams = 4
-    fec = 5
-    multipath = 6
-    masquepaths = 7
+    openvpn_udp = 2
+    openvpn_tcp = 3
+    datagrams = 4
+    streams = 5
+    fec = 6
+    multipath = 7
+    masque_paths = 8
 
+class PathSegment(Enum):
+    first_direct = 1
+    second_direct = 2
+    first_masque = 3
+    second_masque = 4
+    masque_server = 5
 
+class PathImpairments(Enum):
+    normal = 1
+    bottleneck = 2
+    random_loss = 3
+    burst_loss = 4
+    high_delay = 5
+    
 def cdf(data):
     dat = np.array(data)
     x, CDF_counts = np.unique(dat, return_counts = True)
@@ -89,12 +103,15 @@ def write_hdr_csv(hdr_data, path):
 
 
 class Experiment:
-    def __init__(self, dut):
-        print(f"Running experiment with dut {dut}")
+    def __init__(self, dut, *pathconfigs):
+        print(f"Running experiment with dut {dut} and pathconfigs {pathconfigs[0]}")
 
         self.dut = dut
         self.outpath = pathlib.Path("./", "results", self.dut)
         self.outpath.mkdir(parents=True, exist_ok=True)
+
+        for segment, impairment in pathconfigs[0]:
+            
         
         match self.dut:
             case DuT.datagrams:
@@ -266,11 +283,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
     parser.add_argument('action', choices=["create", "destroy", "run", "postprocess"])
     parser.add_argument('dut', choices=DuT.__members__.keys())
-    args = parser.parse_args()
+    parser.add_argument('-s', '--segments', choices=PathSegment.__members__.keys(), nargs="+")
+    parser.add_argument('-i', '--impairments', choices=PathImpairments.__members__.keys(), nargs="+")
 
-    printf("Creating experiment")
-    e = Experiment(args.dut)
+    args = parser.parse_args()
     
+    assert len(args.segments) == len(args.impairments), "Count of specified path segments and impairments do not match"
+
+    print("Creating experiment")
+    e = Experiment(args.dut, list(zip(args.segments, args.impairments)))
+    exit()
     match args.action:
         case "create":
             e.create_network()
