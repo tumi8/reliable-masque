@@ -124,6 +124,8 @@ class Experiment:
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
+
+        print(DuT.datagrams)
         
         match self.dut:
             case DuT.datagrams:
@@ -354,7 +356,7 @@ if __name__ == "__main__":
     assert len(args.segments) == len(args.impairments), "Count of specified path segments and impairments do not match"
 
     print("Creating experiment")
-    e = Experiment(args.dut, list(zip(args.segments, args.impairments)))
+    e = Experiment(DuT[args.dut], list(zip(args.segments, args.impairments)))
     exit()
     match args.action:
         case "create":
