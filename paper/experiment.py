@@ -8,7 +8,7 @@ import contextlib
 import atexit
 import time
 import signal
-from enum import Enum
+from enum import Enum, auto
 import pathlib
 
 import numpy as np
@@ -16,28 +16,41 @@ import numpy as np
 import csv
 
 class DuT(Enum):
-    wireguard = 1
-    openvpn_udp = 2
-    openvpn_tcp = 3
-    datagrams = 4
-    streams = 5
-    fec = 6
-    multipath = 7
-    masque_paths = 8
+    wireguard = auto()
+    openvpn_udp = auto()
+    openvpn_tcp = auto()
+    datagrams = auto()
+    streams = auto()
+    fec = auto()
+    multipath = auto()
+    masque_paths = auto()
 
 class PathSegment(Enum):
-    first_direct = 1
-    second_direct = 2
-    first_masque = 3
-    second_masque = 4
-    masque_server = 5
+    first_direct = auto()
+    second_direct = auto()
+    first_masque = auto()
+    second_masque = auto()
+    masque_server = auto()
 
 class PathImpairments(Enum):
-    normal = 1
-    bottleneck = 2
-    random_loss = 3
-    burst_loss = 4
-    high_delay = 5
+    normal = auto()
+    bottleneck = auto()
+    random_loss = auto()
+    burst_loss = auto()
+    high_delay = auto()
+
+    def netem_string(self):
+        match self:
+            case Self::normal:
+                return "delay 25ms"
+            case Self::bottleneck:
+                return "delay 25ms rate 10mbit"
+            case Self::random_loss:
+                return "delay 25ms loss random 1%"
+            case Self::burst_loss:
+                return "delay 25ms loss gemodel 0.005 0.25 0.95 0.005"
+            case Self::high_delay:
+                return "delay 50ms"
     
 def cdf(data):
     dat = np.array(data)
@@ -126,6 +139,7 @@ class Experiment:
         try:
             netns.remove("server")
             netns.remove("client")
+            netns.remove("masque")
         except Exception as e:
             pass
         finally:
@@ -157,6 +171,9 @@ class Experiment:
                             ns.link("set", ifname=f"vl{segment}", state="up")
                             print(f"Set IP addresses to client interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
+                            print(f"Add netem to client interface vl{segment}")
+                            ns.tc("add", index=vl_id, kind="netem", ""
+                            
                             
                         with NetNS("server") as ns:
                             print(f"Bring server interface vr{segment} up")
