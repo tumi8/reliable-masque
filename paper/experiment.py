@@ -110,8 +110,7 @@ class Experiment:
         self.outpath = pathlib.Path("./", "results", self.dut)
         self.outpath.mkdir(parents=True, exist_ok=True)
 
-        for segment, impairment in pathconfigs[0]:
-            
+        self.pathconfigs = pathconfigs[0]
         
         match self.dut:
             case DuT.datagrams:
@@ -138,31 +137,68 @@ class Experiment:
             print("Creating namespaces...")
             netns.create("server")
             netns.create("client")
+            netns.create("masque")
+            
+            for segment, impairment in self.pathconfigs:
+                print(f"Creating veth pairs for segment {segment}")
+                ip.link("add", ifname=f"vl{segment}", kind="veth", peer=f"vr{segment}")
+                
+                vl_id = ip.link_lookup(ifname=f"vl{segment}")[0]
+                vr_id = ip.link_lookup(ifname=f"vr{segment}")[0]
+                match segment:
+                    case PathSegment.first_direct | PathSegment.second_direct:
+                        print("Moving 'left' interface to namespace client")
+                        ip.link("set", index=vl_id, net_ns_fd="client")
+                        print("Moving 'right' interface to namespace server")
+                        ip.link("set", index=vr_id, net_ns_fd="server")
+                        
+                        with NetNS("client") as ns:
+                            print(f"Bring client interface vl{segment} up")
+                            ns.link("set", ifname=f"vl{segment}", state="up")
+                            print(f"Set IP addresses to client interface vl{segment}")
+                            ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
+                            
+                        with NetNS("server") as ns:
+                            print(f"Bring server interface vr{segment} up")
+                            ns.link("set", ifname=f"vr{segment}", state="up")
+                            print(f"Set IP addresses to server interface vr{segment}")
+                            ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
 
-            print("Creating veth pairs")
-            ip.link("add", ifname="vs0", kind="veth", peer="vc0")
+                    case PathSegment.first_masque | PathSegment.second_masque:
+                        print("Moving 'left' interface to namespace client")
+                        ip.link("set", index=vl_id, net_ns_fd="client")
+                        print("Moving 'right' interface to namespace masque")
+                        ip.link("set", index=vr_id, net_ns_fd="masque")
 
-            print("Moving interfaces to namespaces")
-            vs0_id = ip.link_lookup(ifname="vs0")[0]
-            vc0_id = ip.link_lookup(ifname="vc0")[0]
-            ip.link("set", index=vs0_id, net_ns_fd="server")
-            ip.link("set", index=vc0_id, net_ns_fd="client")
+                        with NetNS("client") as ns:
+                            print(f"Bring client interface vl{segment} up")
+                            ns.link("set", ifname=f"vl{segment}", state="up")
+                            print(f"Set IP addresses to client interface vl{segment}")
+                            ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
 
+                        with NetNS("masque") as ns:
+                            print(f"Bring masuqe interface vr{segment} up")
+                            ns.link("set", ifname=f"vr{segment}", state="up")
+                            print(f"Set IP addresses to masque interface vr{segment}")
+                            ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
+                        
+                    case PathSegment.masque_server:
+                        print("Moving 'left' interface to namespace masque")
+                        ip.link("set", index=vl_id, net_ns_fd="masque")
+                        print("Moving 'right' interface to namespace masque")
+                        ip.link("set", index=vr_id, net_ns_fd="server")
+                        
+                        with NetNS("masque") as ns:
+                            print(f"Bring masque interface vl{segment} up")
+                            ns.link("set", ifname=f"vl{segment}", state="up")
+                            print(f"Set IP addresses to masque interface vl{segment}")
+                            ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
 
-            with NetNS("server") as ns:
-
-                print("Bring server interface up")
-                ns.link("set", ifname="vs0", state="up")
-
-                print("Set IP addresses to server interface")
-                ns.addr("add", index=vs0_id, address="192.168.100.1", prefixlen=24)
-
-            with NetNS("client") as ns:
-                print("Bring client interface up")
-                ns.link("set", ifname="vc0", state="up")
-
-                print("Set IP addresses to client interface")
-                ns.addr("add", index=vc0_id, address="192.168.100.2", prefixlen=24)
+                        with NetNS("server") as ns:
+                            print(f"Bring server interface vr{segment} up")
+                            ns.link("set", ifname=f"vr{segment}", state="up")
+                            print(f"Set IP addresses to server interface vr{segment}")
+                            ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
 
             ip.close()
             print("Done")
