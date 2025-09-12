@@ -172,7 +172,7 @@ class Experiment:
                             print(f"Set IP addresses to client interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config()} to client interface vl{segment}")
-                            ns.tc("add", index=vl_id, kind="netem", impairment.netem_config()
+                            ns.tc("add", impairment.netem_config(), index=vl_id, kind="netem")
                             
                         with NetNS("server") as ns:
                             print(f"Bring server interface vr{segment} up")
@@ -180,7 +180,7 @@ class Experiment:
                             print(f"Set IP addresses to server interface vr{segment}")
                             ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config()} to server interface vr{segment}")
-                            ns.tc("add", index=vr_id, kind="netem", impairment.netem_config()
+                            ns.tc("add", impairment.netem_config(), index=vr_id, kind="netem")
 
                     case PathSegment.first_masque | PathSegment.second_masque:
                         print("Moving 'left' interface to namespace client")
@@ -194,7 +194,7 @@ class Experiment:
                             print(f"Set IP addresses to client interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config()} to client interface vl{segment}")
-                            ns.tc("add", index=vl_id, kind="netem", impairment.netem_config()
+                            ns.tc("add", impairment.netem_config(), index=vl_id, kind="netem")
 
                         with NetNS("masque") as ns:
                             print(f"Bring masuqe interface vr{segment} up")
@@ -202,7 +202,7 @@ class Experiment:
                             print(f"Set IP addresses to masque interface vr{segment}")
                             ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config()} to masque interface vr{segment}")
-                            ns.tc("add", index=vr_id, kind="netem", impairment.netem_config()
+                            ns.tc("add", impairment.netem_config(), index=vr_id, kind="netem")
 
                         
                     case PathSegment.masque_server:
@@ -217,7 +217,7 @@ class Experiment:
                             print(f"Set IP addresses to masque interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config()} to masque interface vl{segment}")
-                            ns.tc("add", index=vl_id, kind="netem", impairment.netem_config()
+                            ns.tc("add", impairment.netem_config(), index=vl_id, kind="netem")
 
                         with NetNS("server") as ns:
                             print(f"Bring server interface vr{segment} up")
@@ -225,7 +225,7 @@ class Experiment:
                             print(f"Set IP addresses to server interface vr{segment}")
                             ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config()} to server interface vr{segment}")
-                            ns.tc("add", index=vr_id, kind="netem", impairment.netem_config()
+                            ns.tc("add", impairment.netem_config(), index=vr_id, kind="netem")
 
             ip.close()
             print("Done")
