@@ -8,14 +8,15 @@ import contextlib
 import atexit
 import time
 import signal
-from enum import Enum, auto
+from enum import IntEnum, auto
 import pathlib
+import os
 
 import numpy as np
 
 import csv
 
-class DuT(Enum):
+class DuT(IntEnum):
     wireguard = auto()
     openvpn_udp = auto()
     openvpn_tcp = auto()
@@ -25,31 +26,32 @@ class DuT(Enum):
     multipath = auto()
     masque_paths = auto()
 
-class PathSegment(Enum):
+class PathSegment(IntEnum):
     first_direct = auto()
     second_direct = auto()
     first_masque = auto()
     second_masque = auto()
     masque_server = auto()
 
-class PathImpairments(Enum):
+class PathImpairments(IntEnum):
     normal = auto()
     bottleneck = auto()
     random_loss = auto()
     burst_loss = auto()
     high_delay = auto()
 
+    @property
     def netem_config(self):
         match self:
-            case Self.normal:
+            case PathImpairments.normal:
                 return "delay 25ms"
-            case Self.bottleneck:
+            case PathImpairments.bottleneck:
                 return "delay 25ms rate 10mbit"
-            case Self.random_loss:
+            case PathImpairments.random_loss:
                 return "delay 25ms loss random 1%"
-            case Self.burst_loss:
+            case PathImpairments.burst_loss:
                 return "delay 25ms loss gemodel 0.005 0.25 0.95 0.005"
-            case Self.high_delay:
+            case PathImpairments.high_delay:
                 return "delay 50ms"
     
 def cdf(data):
@@ -116,17 +118,15 @@ def write_hdr_csv(hdr_data, path):
 
 
 class Experiment:
-    def __init__(self, dut, *pathconfigs):
+    def __init__(self, outpath, dut, *pathconfigs):
         print(f"Running experiment with dut {dut} and pathconfigs {pathconfigs[0]}")
 
         self.dut = dut
-        self.outpath = pathlib.Path("./", "results", self.dut)
+        self.outpath = outpath
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
 
-        print(DuT.datagrams)
-        
         match self.dut:
             case DuT.datagrams:
                 self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
@@ -173,16 +173,17 @@ class Experiment:
                             ns.link("set", ifname=f"vl{segment}", state="up")
                             print(f"Set IP addresses to client interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
-                            print(f"Add netem config {impairment.netem_config()} to client interface vl{segment}")
-                            ns.tc("add", impairment.netem_config(), index=vl_id, kind="netem")
+                            print(f"Add netem config {impairment.netem_config} to client interface vl{segment}")
+                            os.system(f"ip netns exec client tc qdisc add dev vl{segment} root netem {impairment.netem_config}")
                             
                         with NetNS("server") as ns:
                             print(f"Bring server interface vr{segment} up")
                             ns.link("set", ifname=f"vr{segment}", state="up")
                             print(f"Set IP addresses to server interface vr{segment}")
                             ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
-                            print(f"Add netem config {impairment.netem_config()} to server interface vr{segment}")
-                            ns.tc("add", impairment.netem_config(), index=vr_id, kind="netem")
+                            print(f"Add netem config {impairment.netem_config} to server interface vr{segment}")
+                            os.system(f"ip netns exec server tc qdisc add dev vr{segment} root netem {impairment.netem_config}")
+                                                        
 
                     case PathSegment.first_masque | PathSegment.second_masque:
                         print("Moving 'left' interface to namespace client")
@@ -195,16 +196,16 @@ class Experiment:
                             ns.link("set", ifname=f"vl{segment}", state="up")
                             print(f"Set IP addresses to client interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
-                            print(f"Add netem config {impairment.netem_config()} to client interface vl{segment}")
-                            ns.tc("add", impairment.netem_config(), index=vl_id, kind="netem")
+                            print(f"Add netem config {impairment.netem_config} to client interface vl{segment}")
+                            os.system(f"ip netns exec client tc qdisc add dev vl{segment} root netem {impairment.netem_config}")
 
                         with NetNS("masque") as ns:
                             print(f"Bring masuqe interface vr{segment} up")
                             ns.link("set", ifname=f"vr{segment}", state="up")
                             print(f"Set IP addresses to masque interface vr{segment}")
                             ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
-                            print(f"Add netem config {impairment.netem_config()} to masque interface vr{segment}")
-                            ns.tc("add", impairment.netem_config(), index=vr_id, kind="netem")
+                            print(f"Add netem config {impairment.netem_config} to masque interface vr{segment}")
+                            os.system(f"ip netns exec masque tc qdisc add dev vr{segment} root netem {impairment.netem_config}")
 
                         
                     case PathSegment.masque_server:
@@ -218,23 +219,23 @@ class Experiment:
                             ns.link("set", ifname=f"vl{segment}", state="up")
                             print(f"Set IP addresses to masque interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
-                            print(f"Add netem config {impairment.netem_config()} to masque interface vl{segment}")
-                            ns.tc("add", impairment.netem_config(), index=vl_id, kind="netem")
+                            print(f"Add netem config {impairment.netem_config} to masque interface vl{segment}")
+                            os.system(f"ip netns exec masque tc qdisc add dev vl{segment} root netem {impairment.netem_config}")
 
                         with NetNS("server") as ns:
                             print(f"Bring server interface vr{segment} up")
                             ns.link("set", ifname=f"vr{segment}", state="up")
                             print(f"Set IP addresses to server interface vr{segment}")
                             ns.addr("add", index=vr_id, address=f"192.168.10{segment}.1", prefixlen=24)
-                            print(f"Add netem config {impairment.netem_config()} to server interface vr{segment}")
-                            ns.tc("add", impairment.netem_config(), index=vr_id, kind="netem")
+                            print(f"Add netem config {impairment.netem_config} to server interface vr{segment}")
+                            os.system(f"ip netns exec server tc qdisc add dev vr{segment} root netem {impairment.netem_config}")
 
             ip.close()
             print("Done")
         except Exception as e:
             print("Something went wrong, cleaning up")
             print(e)
-            destroy()
+            self.destroy_network()
 
         ip.close()
     
@@ -346,6 +347,7 @@ class Experiment:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
+    parser.add_argument('outpath')
     parser.add_argument('action', choices=["create", "destroy", "run", "postprocess"])
     parser.add_argument('dut', choices=DuT.__members__.keys())
     parser.add_argument('-s', '--segments', choices=PathSegment.__members__.keys(), nargs="+")
@@ -356,8 +358,11 @@ if __name__ == "__main__":
     assert len(args.segments) == len(args.impairments), "Count of specified path segments and impairments do not match"
 
     print("Creating experiment")
-    e = Experiment(DuT[args.dut], list(zip(args.segments, args.impairments)))
-    exit()
+
+    e = Experiment(pathlib.Path(args.outpath), DuT[args.dut], list(zip(
+        [PathSegment[seg] for seg in args.segments],
+        [PathImpairments[imp] for imp in args.impairments])))
+
     match args.action:
         case "create":
             e.create_network()
