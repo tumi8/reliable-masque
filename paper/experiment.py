@@ -128,6 +128,14 @@ class Experiment:
         self.pathconfigs = pathconfigs[0]
 
         match self.dut:
+            case DuT.openvpn_udp:
+                # set MTU?
+                self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.100.1 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+            case DuT.openvpn_tcp:
+                # set MTU?
+                self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
             case DuT.datagrams:
                 self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
                 self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
@@ -174,6 +182,7 @@ class Experiment:
                             print(f"Set IP addresses to client interface vl{segment}")
                             ns.addr("add", index=vl_id, address=f"192.168.10{segment}.2", prefixlen=24)
                             print(f"Add netem config {impairment.netem_config} to client interface vl{segment}")
+                            # unfortunately pyroute2 does not support all required netem configs (e.g. gemodel)
                             os.system(f"ip netns exec client tc qdisc add dev vl{segment} root netem {impairment.netem_config}")
                             
                         with NetNS("server") as ns:
@@ -263,8 +272,7 @@ class Experiment:
         print("Exited")
 
     def run(self):
-        # start masque server
-        print("Starting masque server")
+        print("Starting server")
         self.server_handle = subprocess.Popen(
             self.server_command,
             shell=True)
@@ -273,8 +281,7 @@ class Experiment:
         print("Waiting for server to start")
         time.sleep(3)
         
-        # start masque client
-        print("Starting masque client")
+        print("Starting client")
         self.client_handle = subprocess.Popen(
             self.client_command,
             shell=True)
@@ -282,24 +289,21 @@ class Experiment:
         print("Waiting for masque client to start")
         time.sleep(1)
 
-        # set IP address for server tap device
         print("Setting IP on server tap device")
         with NetNS("server") as ns:
             tap_server_id = ns.link_lookup(ifname="tap0")[0]
             ns.addr("add", index=tap_server_id, address="192.168.101.1", prefixlen=24)
 
-        # set IP address for client tap device
         print("Setting IP on client tap device")
         with NetNS("client") as ns:
             tap_client_id = ns.link_lookup(ifname="tap_client")[0]
             ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
         
-        # start tcpdump on server tap
         print("Starting tcpdump for server tap interface")
         self.tcpdump_server_handle = subprocess.Popen(
             f"ip netns exec server tcpdump -w server-tap.pcap -s 128 -i tap0 > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
             shell=True)
-        # start tcpdump on client tap
+
         print("Starting tcpdump for client tap interface")
         self.tcpdump_client_handle = subprocess.Popen(
             f"ip netns exec client tcpdump -w client-tap.pcap -s 128 -i tap_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",

@@ -43,6 +43,7 @@
 	    bat
 	    tcpdump
 	    iperf
+	    openvpn
           ];
           buildInputs = with pkgs; [];
         in with pkgs;
