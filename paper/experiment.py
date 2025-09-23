@@ -132,16 +132,20 @@ class Experiment:
                 # set MTU?
                 self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.100.1 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
                 self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                
             case DuT.openvpn_tcp:
                 # set MTU?
                 self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
                 self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                
             case DuT.datagrams:
-                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.2:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.2:10443 connect-ip  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                
             case DuT.streams:
-                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.100.1:10443 --capsules > {self.outpath}/masque_server_out 2> {self.outpatu}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.100.1:10443 --capsules connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.2:10443 --capsules > {self.outpath}/masque_server_out 2> {self.outpatu}/masque_server_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.2:10443 --capsules connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                
             case _:
                 raise ValueError("not yet implemented")
 
@@ -272,7 +276,7 @@ class Experiment:
         print("Exited")
 
     def run(self):
-        print("Starting server")
+        print(f"Starting server {self.server_command}")
         self.server_handle = subprocess.Popen(
             self.server_command,
             shell=True)
@@ -281,7 +285,7 @@ class Experiment:
         print("Waiting for server to start")
         time.sleep(3)
         
-        print("Starting client")
+        print(f"Starting client {self.client_command}")
         self.client_handle = subprocess.Popen(
             self.client_command,
             shell=True)
@@ -289,24 +293,24 @@ class Experiment:
         print("Waiting for masque client to start")
         time.sleep(1)
 
-        print("Setting IP on server tap device")
-        with NetNS("server") as ns:
-            tap_server_id = ns.link_lookup(ifname="tap0")[0]
-            ns.addr("add", index=tap_server_id, address="192.168.101.1", prefixlen=24)
+        # print("Setting IP on server tap device")
+        # with NetNS("server") as ns:
+        #     tap_server_id = ns.link_lookup(ifname="tap0")[0]
+        #     ns.addr("add", index=tap_server_id, address="192.168.101.1", prefixlen=24)
 
-        print("Setting IP on client tap device")
-        with NetNS("client") as ns:
-            tap_client_id = ns.link_lookup(ifname="tap_client")[0]
-            ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
+        # print("Setting IP on client tap device")
+        # with NetNS("client") as ns:
+        #     tap_client_id = ns.link_lookup(ifname="tap_client")[0]
+        #     ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
         
         print("Starting tcpdump for server tap interface")
         self.tcpdump_server_handle = subprocess.Popen(
-            f"ip netns exec server tcpdump -w server-tap.pcap -s 128 -i tap0 > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
+            f"ip netns exec server tcpdump -w server-tun.pcap -s 128 -i tun_server > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
             shell=True)
 
         print("Starting tcpdump for client tap interface")
         self.tcpdump_client_handle = subprocess.Popen(
-            f"ip netns exec client tcpdump -w client-tap.pcap -s 128 -i tap_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",
+            f"ip netns exec client tcpdump -w client-tun.pcap -s 128 -i tun_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",
             shell=True)
 
         time.sleep(1)
@@ -319,7 +323,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.101.1 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.101.2 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
         
         # check commands
@@ -373,8 +377,8 @@ if __name__ == "__main__":
         case "destroy":
             e.destroy_network()
         case "run":
-            printf("Running experiment")
+            print("Running experiment")
             e.run()
         case "postprocess":
-            printf("Running postprocessing")
+            print("Running postprocessing")
             e.postprocess()
