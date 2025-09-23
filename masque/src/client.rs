@@ -577,6 +577,7 @@ impl ClientHandler {
                     preferred_address,
                     shared_context!(self, peer, socket),
                     self.mtu,
+		    self.use_capsules,
                 )
                 .unwrap();
                 peer_context.capsule_sessions.insert(

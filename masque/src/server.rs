@@ -375,7 +375,7 @@ impl ServerHandler {
                 return;
             }
             if self
-                .setup_connect_ip(&pseudo_headers, stream_id, client)
+                .setup_connect_ip(&pseudo_headers, stream_id, client, self.use_capsules)
                 .is_some()
             {
                 return;
@@ -461,7 +461,7 @@ impl ServerHandler {
 
     fn setup_connect_ip(
         &mut self, pseudo_headers: &RequestPseudoHeaders, stream_id: u64,
-        client: &mut Http3Connection,
+        client: &mut Http3Connection, use_capsules: bool,
     ) -> Option<()> {
         if !(pseudo_headers.is_method("CONNECT") &&
             pseudo_headers.is_protocol("connect-ip"))
@@ -492,6 +492,7 @@ impl ServerHandler {
             Box::new(ConnectIpServerSession::new(
                 stream_id,
                 shared_context!(self, client),
+		use_capsules,
             )),
         );
         // TODO: add setting up here

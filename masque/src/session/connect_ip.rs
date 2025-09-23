@@ -26,6 +26,7 @@ pub struct ConnectIpClientSession {
     capsule_stream_confirmed: bool,
     capsule_stream: Stream,
     ip_proxy: IpProxy,
+    use_capsules: bool,
 }
 
 impl ConnectIpClientSession {
@@ -33,6 +34,7 @@ impl ConnectIpClientSession {
         response_sender: Sender<u64>, path: String,
         preferred_address_range: Option<IpNetwork>,
         context: client::SharedContext, mtu: Option<i32>,
+	use_capsules: bool,
     ) -> SessionResult<Self> {
         let pseudo_headers =
             RequestPseudoHeaders::connect_ip(path, "127.0.0.1".to_string());
@@ -60,6 +62,7 @@ impl ConnectIpClientSession {
             capsule_stream_confirmed: false,
             capsule_stream,
             ip_proxy,
+	    use_capsules,
         })
     }
 }
@@ -88,7 +91,7 @@ impl ClientCapsuleSession for ConnectIpClientSession {
 
     fn on_datagram(&self, dgram: &[u8]) -> super::SessionResult<()> {
         if dgram.is_empty() || dgram[0] != 0 {
-            warn!("Received datagarm with invalid context id.");
+            warn!("Received datagram with invalid context id.");
             return Ok(());
         }
         self.ip_proxy.on_datagram(&dgram[1..], &self.stream_id);
@@ -128,6 +131,9 @@ impl ClientCapsuleSession for ConnectIpClientSession {
             },
             Capsule::RouteAdvertisment { routes } =>
                 self.ip_proxy.on_route_advertisment(routes, &self.stream_id),
+	    Capsule::Datagram { payload } => {
+		self.on_datagram(&payload)?;
+	    },
             _ => {
                 warn!("Received unknown capsule");
             },
@@ -143,11 +149,24 @@ impl ClientCapsuleSession for ConnectIpClientSession {
 
     fn on_send_datagram(
         &mut self, mut dgram: crate::tasks::DatagramPayload,
-        context: client::SharedContext,
+        mut context: client::SharedContext,
     ) -> super::SessionResult<()> {
-        dgram.prepend_context_id(0);
-        context.peer.send_dgram(&self.stream_id, dgram);
-        Ok(())
+	if self.use_capsules {
+	    let capsule = Capsule::Datagram{ payload: dgram.get_vec() };
+	    match self.capsule_stream.send_capsule(&mut context.peer, capsule) {
+		Ok(()) => {
+		    debug!("Sent H3 datagram capsule");
+		},
+		Err(e) => {
+		    warn!("Failed to send capsule");
+		    return Err(super::SessionError::H3Error { err: e });
+		}
+	    };
+	} else {
+            dgram.prepend_context_id(0);
+            context.peer.send_dgram(&self.stream_id, dgram);
+	}
+	Ok(())
     }
 }
 
@@ -155,16 +174,17 @@ impl ClientCapsuleSession for ConnectIpClientSession {
 pub struct ConnectIpServerSession {
     stream_id: StreamIdentifier,
     capsule_stream: Stream,
+    use_capsules: bool,
 }
 
 impl ConnectIpServerSession {
-    pub fn new(stream_id: u64, context: server::SharedContext) -> Self {
+    pub fn new(stream_id: u64, context: server::SharedContext, use_capsules: bool,) -> Self {
         Self {
             stream_id: StreamIdentifier::new(
                 context.peer.conn_id.clone(),
-                stream_id,
-            ),
+                stream_id,            ),
             capsule_stream: Stream::new(stream_id),
+	    use_capsules,
         }
     }
 }
@@ -199,10 +219,23 @@ impl ServerCapsuleSession for ConnectIpServerSession {
 
     fn on_send_datagram(
         &mut self, mut dgram: crate::tasks::DatagramPayload,
-        context: server::SharedContext, _: &mut dyn Socket,
+        mut context: server::SharedContext, _: &mut dyn Socket,
     ) -> super::SessionResult<()> {
-        dgram.prepend_context_id(0);
-        context.peer.send_dgram(&self.stream_id, dgram);
+	if self.use_capsules {
+	    let capsule = Capsule::Datagram{ payload: dgram.get_vec() };
+	    match self.capsule_stream.send_capsule(&mut context.peer, capsule) {
+		Ok(()) => {
+		    debug!("Sent H3 datagram capsule");
+		},
+		Err(e) => {
+		    warn!("Failed to send capsule");
+		    return Err(super::SessionError::H3Error { err: e });
+		}
+	    }
+	} else { 
+            dgram.prepend_context_id(0);
+            context.peer.send_dgram(&self.stream_id, dgram);
+	}
         Ok(())
     }
 
@@ -245,6 +278,9 @@ impl ServerCapsuleSession for ConnectIpServerSession {
                     },
                 )?
             },
+	    Capsule::Datagram { payload } => {
+		self.on_datagram(&payload, context)?;
+	    },
             _ => {
                 warn!("Unknown or unexpected capsule: {:?}, ignoring!", capsule);
             },
