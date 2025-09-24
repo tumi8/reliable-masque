@@ -144,7 +144,7 @@ class Experiment:
                 
             case DuT.streams:
                 self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --capsules > {self.outpath}/masque_server_out 2> {self.outpatu}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 n> {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
                 
             case _:
                 raise ValueError("not yet implemented")
@@ -305,12 +305,12 @@ class Experiment:
         
         print("Starting tcpdump for server tap interface")
         self.tcpdump_server_handle = subprocess.Popen(
-            f"ip netns exec server tcpdump -w server-tun.pcap -s 128 -i tun_server > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
+            f"ip netns exec server tcpdump -w {self.outpath}/server-tun.pcap -s 128 -i tun_server > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
             shell=True)
 
         print("Starting tcpdump for client tap interface")
         self.tcpdump_client_handle = subprocess.Popen(
-            f"ip netns exec client tcpdump -w client-tun.pcap -s 128 -i tun_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",
+            f"ip netns exec client tcpdump -w {self.outpath}/client-tun.pcap -s 128 -i tun_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",
             shell=True)
 
         time.sleep(1)
@@ -323,7 +323,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.101.1 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
         
         # check commands
