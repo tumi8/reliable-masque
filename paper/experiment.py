@@ -139,12 +139,12 @@ class Experiment:
                 self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.datagrams:
-                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.2:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.2:10443 connect-ip  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
                 
             case DuT.streams:
-                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.2:10443 --capsules > {self.outpath}/masque_server_out 2> {self.outpatu}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.2:10443 --capsules connect-ethernet  > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --capsules > {self.outpath}/masque_server_out 2> {self.outpatu}/masque_server_err"
+                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
                 
             case _:
                 raise ValueError("not yet implemented")
@@ -323,7 +323,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.101.2 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.101.1 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
         
         # check commands
