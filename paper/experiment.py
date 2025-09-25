@@ -128,15 +128,18 @@ class Experiment:
         self.pathconfigs = pathconfigs[0]
 
         match self.dut:
+            case DuT.wireguard:
+                pass
+                
             case DuT.openvpn_udp:
                 # set MTU?
-                self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.100.1 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"openvpn --dev tun_server --mode server --remote 192.168.101.2 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"openvpn --dev tun_client --remote 192.168.101.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.openvpn_tcp:
                 # set MTU?
-                self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"openvpn --dev tap_client --remote 192.168.100.1 1194 tcp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"openvpn --dev tap0 --mode server --remote 192.168.101.2 1194 tcp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"openvpn --dev tap_client --remote 192.168.101.1 1194 tcp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.datagrams:
                 self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
@@ -265,33 +268,59 @@ class Experiment:
         self.tcpdump_client_handle.wait()
         self.tcpdump_server_handle.wait()
         
-        print("Killing client and server")
-        self.client_handle.terminate()
-        self.server_handle.terminate()
-        
-        print("Waiting for client to terminate")
-        self.client_handle.wait()
-        print("Waiting for server to terminate")
-        self.server_handle.wait()
-        print("Exited")
+        if self.dut == DuT.wireguard:
+            print("Deleting client and server wireguard interfaces")
+            os.system("ip netns exec client ip link delete tun_client")
+            os.system("ip netns exec server ip link delete tun_server")
+            atexit.unregister(self.shutdown)
+            exit()
+        else:
+            print("Killing client and server")
+            self.client_handle.terminate()
+            self.server_handle.terminate()
+
+            print("Waiting for client to terminate")
+            self.client_handle.wait()
+            print("Waiting for server to terminate")
+            self.server_handle.wait()
+            print("Exited")
+            
 
     def run(self):
-        print(f"Starting server {self.server_command}")
-        self.server_handle = subprocess.Popen(
-            self.server_command,
-            shell=True)
+        if self.dut == DuT.wireguard:
+            print(f"Setting up wireguard server")
+            print("Generating wg keys")
+            os.system(f"wg genkey | tee {self.outpath}/privatekey_server | wg pubkey > {self.outpath}/publickey_server")
+            os.system(f"wg genkey | tee {self.outpath}/privatekey_client | wg pubkey > {self.outpath}/publickey_client")
+            
+            print(f"Generating server wg setup")
+            os.system("ip netns exec server ip link add dev tun_server type wireguard")
+            os.system("ip netns exec server ip address add dev tun_server 192.168.200.1/24")
+            os.system(f"ip netns exec server wg set tun_server listen-port 51820 private-key {self.outpath}/privatekey_server peer `cat {self.outpath}/publickey_client` allowed-ips 192.168.200.0/24 endpoint 192.168.101.2:51820")
+            os.system("ip link set up dev tun_server")
 
+            print(f"Setting up wireguard client")
+            os.system("ip netns exec client ip link add dev tun_client type wireguard")
+            os.system("ip netns exec client ip address add dev tun_client 192.168.200.2/24")
+            os.system(f"ip netns exec client wg set tun_client listen-port 51820 private-key {self.outpath}/privatekey_client peer `cat {self.outpath}/publickey_server` allowed-ips 192.168.200.0/24 endpoint 192.168.101.1:51820")
+            os.system("ip link set up dev tun_server")
 
-        print("Waiting for server to start")
-        time.sleep(3)
+        else:
+            print(f"Starting server {self.server_command}")
+            self.server_handle = subprocess.Popen(
+                self.server_command,
+                shell=True)
+
+            print("Waiting for server to start")
+            time.sleep(3)
         
-        print(f"Starting client {self.client_command}")
-        self.client_handle = subprocess.Popen(
-            self.client_command,
-            shell=True)
+            print(f"Starting client {self.client_command}")
+            self.client_handle = subprocess.Popen(
+                self.client_command,
+                shell=True)
 
-        print("Waiting for masque client to start")
-        time.sleep(1)
+            print("Waiting for masque client to start")
+            time.sleep(1)
 
         # print("Setting IP on server tap device")
         # with NetNS("server") as ns:
@@ -333,12 +362,13 @@ class Experiment:
         while True:
             time.sleep(2)
             print("All programs still running...")
-            if self.server_handle.poll() is not None:
-                print("Server terminated")
-                break
-            if self.client_handle.poll() is not None:
-                print("Client terminated")
-                break
+            if self.dut is not DuT.wireguard:
+                if self.server_handle.poll() is not None:
+                    print("Server terminated")
+                    break
+                if self.client_handle.poll() is not None:
+                    print("Client terminated")
+                    break
         
     def postprocess(self):
         print("Analyzing pcaps and extracting delay information")

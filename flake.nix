@@ -44,6 +44,7 @@
 	    tcpdump
 	    iperf
 	    openvpn
+	    wireguard-tools
           ];
           buildInputs = with pkgs; [];
         in with pkgs;
