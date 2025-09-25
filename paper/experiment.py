@@ -297,13 +297,13 @@ class Experiment:
             os.system("ip netns exec server ip link add dev tun_server type wireguard")
             os.system("ip netns exec server ip address add dev tun_server 192.168.200.1/24")
             os.system(f"ip netns exec server wg set tun_server listen-port 51820 private-key {self.outpath}/privatekey_server peer `cat {self.outpath}/publickey_client` allowed-ips 192.168.200.0/24 endpoint 192.168.101.2:51820")
-            os.system("ip link set up dev tun_server")
+            os.system("ip netns exec server ip link set up dev tun_server")
 
             print(f"Setting up wireguard client")
             os.system("ip netns exec client ip link add dev tun_client type wireguard")
             os.system("ip netns exec client ip address add dev tun_client 192.168.200.2/24")
             os.system(f"ip netns exec client wg set tun_client listen-port 51820 private-key {self.outpath}/privatekey_client peer `cat {self.outpath}/publickey_server` allowed-ips 192.168.200.0/24 endpoint 192.168.101.1:51820")
-            os.system("ip link set up dev tun_server")
+            os.system("ip netns exec client ip link set up dev tun_client")
 
         else:
             print(f"Starting server {self.server_command}")
@@ -339,7 +339,7 @@ class Experiment:
 
         print("Starting tcpdump for client tap interface")
         self.tcpdump_client_handle = subprocess.Popen(
-            f"ip netns exec client tcpdump -w {self.outpath}/client-tun.pcap -s 128 -i tun_client > {self.outpath}/tcdump_client_out 2> {self.outpath}/tcpdump_client_err",
+            f"ip netns exec client tcpdump -w {self.outpath}/client-tun.pcap -s 128 -i tun_client > {self.outpath}/tcpdump_client_out 2> {self.outpath}/tcpdump_client_err",
             shell=True)
 
         time.sleep(1)
