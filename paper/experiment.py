@@ -372,7 +372,7 @@ class Experiment:
         
     def postprocess(self):
         print("Analyzing pcaps and extracting delay information")
-        subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tap.pcap {self.outpath}/server-tap.pcap > {self.outpath} > {self.outpath}/frame_delay.csv", shell=True).wait()
+        subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
 
         print("Calculating CDF plot data")
         cdf_data = get_cdf_csv(self.outpath / "frame_delay.csv")
