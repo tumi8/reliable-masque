@@ -136,8 +136,8 @@ class Experiment:
                 
             case DuT.openvpn_udp:
                 # set MTU?
-                self.server_command = f"openvpn --dev tun_server --mode server --remote 192.168.101.2 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"openvpn --dev tun_client --remote 192.168.101.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"ip netns exec client openvpn --dev tun_client --remote 192.168.101.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.openvpn_tcp:
                 # set MTU?
@@ -302,7 +302,7 @@ class Experiment:
             os.system(f"ip netns exec server wg set tun_server listen-port 51820 private-key {self.outpath}/privatekey_server peer `cat {self.outpath}/publickey_client` allowed-ips 192.168.200.0/24 endpoint 192.168.101.2:51820")
             os.system("ip netns exec server ip link set up dev tun_server")
 
-            print(f"Setting up wireguard client")
+            print(f"Setting up client")
             os.system("ip netns exec client ip link add dev tun_client type wireguard")
             os.system("ip netns exec client ip address add dev tun_client 192.168.200.2/24")
             os.system(f"ip netns exec client wg set tun_client listen-port 51820 private-key {self.outpath}/privatekey_client peer `cat {self.outpath}/publickey_server` allowed-ips 192.168.200.0/24 endpoint 192.168.101.1:51820")
@@ -322,7 +322,7 @@ class Experiment:
                 self.client_command,
                 shell=True)
 
-            print("Waiting for masque client to start")
+            print("Waiting for client to start")
             time.sleep(1)
 
         # print("Setting IP on server tap device")
