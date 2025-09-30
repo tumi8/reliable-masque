@@ -20,6 +20,8 @@ use etherparse::{LaxSlicedPacket, TransportSlice};
 use serde::Serialize;
 //use csv::Writer;
 
+use log::{info, warn};
+
 #[derive(Parser, Debug)]
 struct CLIArgs {
     // The PCAP file at the sender
@@ -27,6 +29,10 @@ struct CLIArgs {
 
     // The PCAP file at the receiver
     pub post_pcap_file: String,
+
+    // L3
+    #[arg(short, long)]
+    pub l3: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,9 +46,14 @@ struct OutEntry {
 }
 
 fn main() {
+    env_logger::init();
+
     let args = CLIArgs::parse();
-    let pre = parse_iperf3_pcap(Path::new(&args.pre_pcap_file));
-    let post = parse_iperf3_pcap(Path::new(&args.post_pcap_file));
+    info!("Paring pre file {}", &args.pre_pcap_file);
+    let pre = parse_iperf3_pcap(Path::new(&args.pre_pcap_file,), args.l3);
+    	
+    info!("Paring post file {}", &args.post_pcap_file);
+    let post = parse_iperf3_pcap(Path::new(&args.post_pcap_file,), args.l3);
 
     let mut csv_writer = csv::Writer::from_writer(io::stdout());
 
@@ -69,16 +80,22 @@ fn main() {
     }
 }
 
-fn parse_iperf3_pcap(path: &Path) -> BTreeMap<u32, Duration> {
+fn parse_iperf3_pcap(path: &Path, l3: bool,) -> BTreeMap<u32, Duration> {
     let mut res = BTreeMap::new();
     let file = File::open(path).expect(&format!("Error opening file {:?}", path));
     let mut pcap = PcapReader::new(file).expect(&format!("Error parsing pcap file {:?}", path));
     while let Some(pcap_pkt) = pcap.next_packet() {
 	let pcap_pkt = pcap_pkt.expect("PCAP packet parsing error");
-	let pkt = LaxSlicedPacket::from_ethernet(&pcap_pkt.data).expect("PCAP payload packet parsing error");
+	
+	let pkt = if l3 {
+	    LaxSlicedPacket::from_ip(&pcap_pkt.data).expect("PCAP payload packet parsing error")
+		
+	} else {
+	    LaxSlicedPacket::from_ethernet(&pcap_pkt.data).expect("PCAP payload packet parsing error")
+	};
 	match pkt.transport {
 	    None => {
-		// No transport protocol in this packet
+		warn!("No transport protocol in this packet");
 	    },
 	    Some(TransportSlice::Udp(udp)) => {
 		// 5201 is iperf3 standard port
@@ -92,10 +109,12 @@ fn parse_iperf3_pcap(path: &Path) -> BTreeMap<u32, Duration> {
 			.unwrap();
 		    let seq = u32::from_be_bytes(seq_bytes);
 		    res.insert(seq, pcap_pkt.timestamp);
+		} else {
+		    warn!("Packet headers mismatch");
 		}
 	    }
 	    _ => {
-		// Other transport protocol
+		warn!("Other transport protocol");
 	    }
 	}
     }
