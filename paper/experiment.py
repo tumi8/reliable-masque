@@ -72,9 +72,12 @@ def write_cdf_csv(cdf_data, outfile):
     with open(outfile, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames = ['x', 'y'])
         writer.writeheader()
-        for row in cdf_delays:
+        for row in cdf_data:
             writer.writerow(row)
-            
+
+def x_tick_value(x):
+    return 10.0**x
+
 def x_tick_label(x_offset):
     return 10.0**x_offset
 
