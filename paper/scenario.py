@@ -16,7 +16,7 @@ if __name__ == "__main__":
     
     match args.scenario:
         case "none":
-            duts = [DuT.openvpn_udp, DuT.datagrams]
+            duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
             path_segments = [PathSegment.first_direct]
             impairments = [ [pi] for pi in PathImpairments ]
         case "retransmissions":
