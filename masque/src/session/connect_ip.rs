@@ -151,6 +151,7 @@ impl ClientCapsuleSession for ConnectIpClientSession {
         &mut self, mut dgram: crate::tasks::DatagramPayload,
         mut context: client::SharedContext,
     ) -> super::SessionResult<()> {
+	dgram.prepend_context_id(0);
 	if self.use_capsules {
 	    let capsule = Capsule::Datagram{ payload: dgram.get_vec() };
 	    match self.capsule_stream.send_capsule(&mut context.peer, capsule) {
@@ -163,7 +164,6 @@ impl ClientCapsuleSession for ConnectIpClientSession {
 		}
 	    };
 	} else {
-            dgram.prepend_context_id(0);
             context.peer.send_dgram(&self.stream_id, dgram);
 	}
 	Ok(())
@@ -221,6 +221,7 @@ impl ServerCapsuleSession for ConnectIpServerSession {
         &mut self, mut dgram: crate::tasks::DatagramPayload,
         mut context: server::SharedContext, _: &mut dyn Socket,
     ) -> super::SessionResult<()> {
+	dgram.prepend_context_id(0);
 	if self.use_capsules {
 	    let capsule = Capsule::Datagram{ payload: dgram.get_vec() };
 	    match self.capsule_stream.send_capsule(&mut context.peer, capsule) {
@@ -233,7 +234,6 @@ impl ServerCapsuleSession for ConnectIpServerSession {
 		}
 	    }
 	} else { 
-            dgram.prepend_context_id(0);
             context.peer.send_dgram(&self.stream_id, dgram);
 	}
         Ok(())
