@@ -136,8 +136,8 @@ class Experiment:
                 
             case DuT.openvpn_udp:
                 # set MTU?
-                self.server_command = f"ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"ip netns exec client openvpn --dev tun_client --remote 192.168.101.1 1194 udp --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --topology subnet --ifconfig 192.168.200.1 255.255.255.0 --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"ip netns exec client openvpn --dev tun_client  --remote 192.168.101.1 1194 udp --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.openvpn_tcp:
                 # set MTU?
@@ -265,7 +265,7 @@ class Experiment:
         self.iperf3_server_handle.terminate()
         self.iperf3_server_handle.wait()
 
-        print("Killing tcpdump at client and server tap interfaces")
+        print("Killing tcpdump at client and server tun interfaces")
         self.tcpdump_client_handle.terminate()
         self.tcpdump_server_handle.terminate()
         self.tcpdump_client_handle.wait()
@@ -323,7 +323,7 @@ class Experiment:
                 shell=True)
 
             print("Waiting for client to start")
-            time.sleep(1)
+            time.sleep(3)
 
         # print("Setting IP on server tap device")
         # with NetNS("server") as ns:
@@ -335,12 +335,12 @@ class Experiment:
         #     tap_client_id = ns.link_lookup(ifname="tap_client")[0]
         #     ns.addr("add", index=tap_client_id, address="192.168.101.2", prefixlen=24)
         
-        print("Starting tcpdump for server tap interface")
+        print("Starting tcpdump for server tun interface")
         self.tcpdump_server_handle = subprocess.Popen(
             f"ip netns exec server tcpdump -w {self.outpath}/server-tun.pcap -s 128 -i tun_server > {self.outpath}/tcpdump_server_out 2> {self.outpath}/tcpdump_server_err",
             shell=True)
 
-        print("Starting tcpdump for client tap interface")
+        print("Starting tcpdump for client tun interface")
         self.tcpdump_client_handle = subprocess.Popen(
             f"ip netns exec client tcpdump -w {self.outpath}/client-tun.pcap -s 128 -i tun_client > {self.outpath}/tcpdump_client_out 2> {self.outpath}/tcpdump_client_err",
             shell=True)
