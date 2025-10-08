@@ -121,7 +121,7 @@ impl DatagramPayload {
     }
 
     pub fn get_vec(self) -> Vec<u8> {
-	self.payload
+	self.as_ref().to_vec()
     }
 }
 

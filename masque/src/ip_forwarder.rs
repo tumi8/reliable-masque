@@ -187,14 +187,14 @@ impl IpProxy {
             match route_read.get_route(source_addr) {
                 Some(route_flow) if route_flow != stream_id => {
                     warn!(
-                        "Received unexpected packet from peer from source addr {}",
+                        "Route does not match stream_id for source addr {}",
                         source_addr
                     );
                     return;
                 },
                 None => {
                     warn!(
-                        "Received unexpected packet from peer from source addr {}",
+                        "No route for source addr {}",
                         source_addr
                     );
                     return;
@@ -300,6 +300,11 @@ async fn tun_read_loop<Sender: CommonTaskSender>(
             Some(addr) => addr,
             None => continue,
         };
+	let source_addr = match get_source_addr(&buf[..n]) {
+            Some(addr) => addr,
+            None => continue,
+        };
+	trace!("IP packet has src {} and dst {} address", source_addr, destination_addr);
         let stream_id = {
             let route_read = route_table.read();
             match route_read.get_route(destination_addr) {
