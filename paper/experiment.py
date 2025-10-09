@@ -122,7 +122,7 @@ def write_hdr_csv(hdr_data, path):
 
 class Experiment:
     def __init__(self, outpath, dut, *pathconfigs):
-        print(f"Running experiment with dut {dut} and pathconfigs {pathconfigs[0]}")
+        print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs[0]}")
 
         self.dut = dut
         self.outpath = outpath
@@ -276,7 +276,6 @@ class Experiment:
             os.system("ip netns exec client ip link delete tun_client")
             os.system("ip netns exec server ip link delete tun_server")
             atexit.unregister(self.shutdown)
-            exit()
         else:
             print("Killing client and server")
             self.client_handle.terminate()
@@ -289,7 +288,7 @@ class Experiment:
             print("Exited")
             
 
-    def run(self):
+    def run(self, runtime=float("inf")):
         if self.dut == DuT.wireguard:
             print(f"Setting up wireguard server")
             print("Generating wg keys")
@@ -362,6 +361,7 @@ class Experiment:
         atexit.register(self.shutdown)
         signal.signal(signal.SIGTERM, self.shutdown)
         signal.signal(signal.SIGINT, self.shutdown)
+        start_time = time.time()
         while True:
             time.sleep(2)
             print("All programs still running...")
@@ -372,6 +372,10 @@ class Experiment:
                 if self.client_handle.poll() is not None:
                     print("Client terminated")
                     break
+            if time.time() - start_time > runtime:
+                self.shutdown()
+                break
+                
         
     def postprocess(self):
         print("Analyzing pcaps and extracting delay information")

@@ -11,8 +11,6 @@ if __name__ == "__main__":
     parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
 
     args = parser.parse_args()
-
-    outpath = pathlib.Path("./results")
     
     match args.scenario:
         case "none":
@@ -45,8 +43,30 @@ if __name__ == "__main__":
         
     for dut in duts:
         for path_impairments in impairments:
-            outpath = outpath / "none" / impairment.name
-            Experiment(outpath,
-                       dut,
-                       path_segments,
-                       path_impairments)
+            outpath = pathlib.Path("./results") / \
+                args.scenario / \
+                DuT(dut).name / \
+                '-'.join([ impairment.name for impairment in path_impairments ])
+            
+            print(f"Initializing experiment {outpath}")
+            e = Experiment(outpath,
+                           dut,
+                           path_segments,
+                           path_impairments)
+            
+            print(f"Creating experiment network for {outpath}")
+            e.create_network()
+
+            print(f"Running experiment {outpath}")
+            e.run(10)
+
+            print(f"Postprocessing experiment {outpath}")
+            e.postprocess()
+
+            print(f"Destroying experiment network {outpath}")
+            e.destroy()
+
+            print()
+            print()
+
+            
