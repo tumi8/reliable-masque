@@ -20,7 +20,7 @@ use etherparse::{LaxSlicedPacket, TransportSlice};
 use serde::Serialize;
 //use csv::Writer;
 
-use log::{info, warn};
+use log::{info, warn, error};
 
 #[derive(Parser, Debug)]
 struct CLIArgs {
@@ -84,37 +84,45 @@ fn parse_iperf3_pcap(path: &Path, l3: bool,) -> BTreeMap<u32, Duration> {
     let mut res = BTreeMap::new();
     let file = File::open(path).expect(&format!("Error opening file {:?}", path));
     let mut pcap = PcapReader::new(file).expect(&format!("Error parsing pcap file {:?}", path));
-    while let Some(pcap_pkt) = pcap.next_packet() {
-	let pcap_pkt = pcap_pkt.expect("PCAP packet parsing error");
-	
-	let pkt = if l3 {
-	    LaxSlicedPacket::from_ip(&pcap_pkt.data).expect("PCAP payload packet parsing error")
-		
-	} else {
-	    LaxSlicedPacket::from_ethernet(&pcap_pkt.data).expect("PCAP payload packet parsing error")
-	};
-	match pkt.transport {
-	    None => {
-		warn!("No transport protocol in this packet");
-	    },
-	    Some(TransportSlice::Udp(udp)) => {
-		// 5201 is iperf3 standard port
-		if udp.destination_port() == 5201 && udp.payload().len() > 13 {
-		    // byte 8..12 in UDP payload are the iperf3 sequence number
-		    let seq_bytes: [u8; 4] = udp.payload()[8..12]
-			.iter()
-			.cloned()
-			.collect::<Vec<_>>()
-			.try_into()
-			.unwrap();
-		    let seq = u32::from_be_bytes(seq_bytes);
-		    res.insert(seq, pcap_pkt.timestamp);
+    'pcap_loop: while let Some(pcap_pkt) = pcap.next_packet() {
+	match pcap_pkt {
+	    Ok(pcap_pkt_payload) => {
+		let pkt = if l3 {
+		    LaxSlicedPacket::from_ip(&pcap_pkt_payload.data).expect("PCAP payload packet parsing error")
+			
 		} else {
-		    warn!("Packet headers mismatch");
+		    LaxSlicedPacket::from_ethernet(&pcap_pkt_payload.data).expect("PCAP payload packet parsing error")
+		};
+		
+		match pkt.transport {
+		    None => {
+			warn!("No transport protocol in this packet");
+		    },
+		    Some(TransportSlice::Udp(udp)) => {
+			// 5201 is iperf3 standard port
+			if udp.destination_port() == 5201 && udp.payload().len() > 13 {
+			    // byte 8..12 in UDP payload are the iperf3 sequence number
+			    let seq_bytes: [u8; 4] = udp.payload()[8..12]
+				.iter()
+				.cloned()
+				.collect::<Vec<_>>()
+				.try_into()
+				.unwrap();
+			    let seq = u32::from_be_bytes(seq_bytes);
+			    res.insert(seq, pcap_pkt_payload.timestamp);
+			} else {
+			    warn!("Packet headers mismatch");
+			}
+		    }
+		    _ => {
+			warn!("Other transport protocol");
+		    }
+		    
 		}
-	    }
-	    _ => {
-		warn!("Other transport protocol");
+	    },
+	    Err(_e) =>  {
+		error!("Corrupted packet, exiting...");
+		break 'pcap_loop;
 	    }
 	}
     }
