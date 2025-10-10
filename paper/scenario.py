@@ -51,20 +51,20 @@ if __name__ == "__main__":
             print(f"Initializing experiment {outpath}")
             e = Experiment(outpath,
                            dut,
-                           path_segments,
-                           path_impairments)
+                           list(zip(
+                               path_segments,
+                               path_impairments)))
             
             print(f"Creating experiment network for {outpath}")
             e.create_network()
 
             print(f"Running experiment {outpath}")
-            e.run(10)
-
+            e.run(15)
             print(f"Postprocessing experiment {outpath}")
             e.postprocess()
 
             print(f"Destroying experiment network {outpath}")
-            e.destroy()
+            e.destroy_network()
 
             print()
             print()
