@@ -259,6 +259,8 @@ class Experiment:
         ip.close()
     
     def shutdown(self, *args):
+        atexit.unregister(self.shutdown)
+
         print("Killing iperf3 client and server")
         self.iperf3_client_handle.terminate()
         self.iperf3_client_handle.wait()
@@ -275,7 +277,6 @@ class Experiment:
             print("Deleting client and server wireguard interfaces")
             os.system("ip netns exec client ip link delete tun_client")
             os.system("ip netns exec server ip link delete tun_server")
-            atexit.unregister(self.shutdown)
         else:
             print("Killing client and server")
             self.client_handle.terminate()
@@ -287,7 +288,6 @@ class Experiment:
             self.server_handle.wait()
             print("Exited")
             
-
     def run(self, runtime=float("inf")):
         if self.dut == DuT.wireguard:
             print(f"Setting up wireguard server")
