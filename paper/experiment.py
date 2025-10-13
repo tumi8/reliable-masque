@@ -60,13 +60,16 @@ def cdf(data):
     y = np.cumsum(CDF_counts)/np.sum(CDF_counts)
     return [ {'x': x, 'y': y} for x, y in zip(x, y) ]
 
-def get_cdf_csv(infile):
+def get_frame_csv_data(infile):
     delays = []
+    dropped = []
     with open(infile) as f:
         reader = csv.DictReader(f)
         for row in reader:
-            delays.append(row['delay_us'])
-    return cdf(delays)
+            dropped.append(bool(row['dropped']))
+            if not bool(row['dropped']):
+                delays.append(row['delay_us'])
+    return cdf(delays), dropped
 
 def write_cdf_csv(cdf_data, outfile):
     with open(outfile, 'w', newline='') as f:
@@ -119,7 +122,20 @@ def write_hdr_csv(hdr_data, path):
         for row in hdr_data:
             w.writerow(row)
 
-
+def write_loss_info(dropped, path):
+    total = len(dropped)
+    arrived = count(filter(lambda x: x, dropped))
+    lost = count(filter(lambda x: not x, dropped))
+    loss_percentage = (lost / total) * 100.0
+    with open(path, 'w') as f:
+        f.write(
+            f"""total={total}
+            arrived={arrived}
+            lost={lost}
+            loss_percentage={loss_percentage}
+            """
+            
+            
 class Experiment:
     def __init__(self, outpath, dut, *pathconfigs):
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs[0]}")
@@ -354,7 +370,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 100K > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 12M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
         
         # check commands
@@ -382,13 +398,17 @@ class Experiment:
         subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
 
         print("Calculating CDF plot data")
-        cdf_data = get_cdf_csv(self.outpath / "frame_delay.csv")
+        cdf_data, dropped = get_frame_csv_data(self.outpath / "frame_delay.csv")
         print("Writing CDF to file")
         write_cdf_csv(cdf_data, self.outpath / "delay_cdf.csv")
         print("Calculating HDR plot data")
         hdr_data = hdr(cdf_data)
         print("Writing HDR to file")
         write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
+        
+        print("Writing loss info to file")
+        write_loss_info(dropped, self.outpath / "loss_info")
+        
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
