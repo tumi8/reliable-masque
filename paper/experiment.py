@@ -66,8 +66,8 @@ def get_frame_csv_data(infile):
     with open(infile) as f:
         reader = csv.DictReader(f)
         for row in reader:
-            dropped.append(bool(row['dropped']))
-            if not bool(row['dropped']):
+            dropped.append(row['dropped'] == "true")
+            if row['dropped'] == "false":
                 delays.append(row['delay_us'])
     return cdf(delays), dropped
 
@@ -124,16 +124,16 @@ def write_hdr_csv(hdr_data, path):
 
 def write_loss_info(dropped, path):
     total = len(dropped)
-    arrived = count(filter(lambda x: x, dropped))
-    lost = count(filter(lambda x: not x, dropped))
+    arrived = sum(filter(lambda x: x, dropped))
+    lost = sum(filter(lambda x: not x, dropped))
     loss_percentage = (lost / total) * 100.0
     with open(path, 'w') as f:
         f.write(
             f"""total={total}
-            arrived={arrived}
-            lost={lost}
-            loss_percentage={loss_percentage}
-            """)
+arrived={arrived}
+lost={lost}
+loss_percentage={loss_percentage}
+""")
             
             
 class Experiment:
