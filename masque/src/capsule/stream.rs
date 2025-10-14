@@ -139,12 +139,16 @@ impl Stream {
         let mut d = octets::OctetsMut::with_slice(buf.as_mut_slice());
         capsule.to_bytes(&mut d)?;
         // FIXME: partial write support
+	if !peer.quic_conn.stream_writable(self.id, capsule_length)? {
+	    warn!("Not enough capacity for requested {}B in stream {}", capsule_length, self.id);
+	    return Err(h3::Error::StreamBlocked);
+	}
         match peer
             .h3_conn
             .send_body(&mut peer.quic_conn, self.id, &buf, false)
         {
             Ok(written) => {
-		// this might panic in practice
+		// this should not panic in practice since caught above
                 assert_eq!(written, capsule_length);
             },
             Err(h3::Error::Done) => {
