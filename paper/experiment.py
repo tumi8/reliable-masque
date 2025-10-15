@@ -68,7 +68,7 @@ def get_frame_csv_data(infile):
         for row in reader:
             dropped.append(row['dropped'] == "true")
             if row['dropped'] == "false":
-                delays.append(row['delay_us'])
+                delays.append(int(row['delay_us']))
     return cdf(delays), dropped
 
 def write_cdf_csv(cdf_data, outfile):
