@@ -60,15 +60,20 @@ fn main() {
     let mut csv_writer = csv::Writer::from_writer(io::stdout());
 
     let mut delays: Vec<u128> = Vec::new();
+
+    let mut start_time: Option<_> = None;
     
-    for (pre_seq, pre_time) in pre.iter() {
+    for (i, (pre_seq, pre_time)) in pre.iter().enumerate() {
 	let dropped = !post.contains_key(pre_seq);
 	let (delay, post_us) = if dropped {
 	    (0, 0)
 	} else {
 	    let post_time = post.get(pre_seq).unwrap();
+	    if i == 0 {
+		start_time = Some(post_time.as_micros());
+	    }
 	    (post_time.as_micros() - pre_time.as_micros(),
-	     post_time.as_micros())
+	     post_time.as_micros() - start_time.unwrap())
 	};
 
 	delays.push(delay);
