@@ -11,6 +11,7 @@ import signal
 from enum import IntEnum, auto
 import pathlib
 import os
+import json
 
 import numpy as np
 
@@ -122,17 +123,42 @@ def write_hdr_csv(hdr_data, path):
         for row in hdr_data:
             w.writerow(row)
 
-def write_loss_info(dropped, path):
-    total = len(dropped)
-    arrived = sum(filter(lambda x: x, dropped))
-    lost = sum(filter(lambda x: not x, dropped))
-    loss_percentage = (lost / total) * 100.0
-    with open(path, 'w') as f:
+def parse_inner_loss_info(outpath):
+    ret = {}
+    with open(outpath / "vl1_stats.js") as jsonfile:
+        data = json.load(jsonfile)
+        ret['vl1_rx_pkts'] = data[0]['stats64']['rx']['packets']
+        ret['vl1_tx_pkts'] = data[0]['stats64']['tx']['packets']
+    with open(outpath / "vr1_stats.js") as jsonfile:
+        data = json.load(jsonfile)
+        ret['vr1_rx_pkts'] = data[0]['stats64']['rx']['packets']
+        ret['vr1_tx_pkts'] = data[0]['stats64']['tx']['packets']
+    return ret
+        
+            
+def write_loss_info(dropped, inner_loss_info, outpath, filename):
+    e2e_total = len(dropped)
+    e2e_arrived = len(list(filter(lambda x: not x, dropped)))
+    e2e_lost = len(list(filter(lambda x: x, dropped)))
+    e2e_loss_percentage = (e2e_lost / e2e_total) * 100.0
+
+    inner_lr_loss = (inner_loss_info["vl1_tx_pkts"] - inner_loss_info["vr1_rx_pkts"]) / inner_loss_info["vl1_tx_pkts"]
+    inner_rl_loss = (inner_loss_info["vr1_tx_pkts"] - inner_loss_info["vl1_rx_pkts"]) / inner_loss_info["vr1_tx_pkts"]
+    
+    prefix = str(outpath).replace("/", "-")
+    
+    with open(outpath / filename, 'w') as f:
         f.write(
-            f"""total={total}
-arrived={arrived}
-lost={lost}
-loss_percentage={loss_percentage}
+            f"""\\def\\e2e-{prefix}-total\\{e2e_total}
+\\def\\e2e-{prefix}-arrived\\{e2e_arrived}
+\\def\\e2e-{prefix}-lost\\{e2e_lost}
+\\def\\e2e-{prefix}-percentage\\{e2e_loss_percentage}
+\\def\\vl1-{prefix}-rx-pkts\\{inner_loss_info["vl1_rx_pkts"]}
+\\def\\vl1-{prefix}-tx-pkts\\{inner_loss_info["vl1_tx_pkts"]}
+\\def\\vr1-{prefix}-rx-pkts\\{inner_loss_info["vr1_rx_pkts"]}
+\\def\\vr1-{prefix}-tx-pkts\\{inner_loss_info["vr1_tx_pkts"]}
+\\def\\inner-{prefix}-lr-loss\\{inner_lr_loss}
+\\def\\inner-{prefix}-rl-loss\\{inner_rl_loss}
 """)
             
             
@@ -296,6 +322,7 @@ class Experiment:
         else:
             print("Killing client and server")
             self.client_handle.terminate()
+            time.sleep(1)
             self.server_handle.terminate()
 
             print("Waiting for client to terminate")
@@ -303,6 +330,16 @@ class Experiment:
             print("Waiting for server to terminate")
             self.server_handle.wait()
             print("Exited")
+
+        print("Waiting so that all packets can arrive")
+        time.sleep(1)
+        print("Writing device stats for segment 1 left")
+        os.system(f"ip netns exec client ip -s -s -j link show dev vl1 > {self.outpath}/vl1_stats.js")
+
+        print("Writing device stats for segment 1 right")
+        os.system(f"ip netns exec server ip -s -s -j link show dev vr1 > {self.outpath}/vr1_stats.js")
+        exit()
+
             
     def run(self, runtime=float("inf")):
         if self.dut == DuT.wireguard:
@@ -407,7 +444,8 @@ class Experiment:
         write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
         
         print("Writing loss info to file")
-        write_loss_info(dropped, self.outpath / "loss_info")
+        inner_loss_info = parse_inner_loss_info(self.outpath)
+        write_loss_info(dropped, inner_loss_info, self.outpath, "loss_info.tex")
         
 
 if __name__ == "__main__":
