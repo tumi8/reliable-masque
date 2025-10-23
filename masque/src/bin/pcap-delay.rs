@@ -43,6 +43,8 @@ struct OutEntry {
     dropped: bool,
     // holds the measured delay
     delay_us: u128,
+    // holds the arrival timestamp
+    arrived_us: u128,
 }
 
 fn main() {
@@ -61,11 +63,12 @@ fn main() {
     
     for (pre_seq, pre_time) in pre.iter() {
 	let dropped = !post.contains_key(pre_seq);
-	let delay = if dropped {
-	    0
+	let (delay, post_us) = if dropped {
+	    (0, 0)
 	} else {
 	    let post_time = post.get(pre_seq).unwrap();
-	    post_time.as_micros() - pre_time.as_micros()
+	    (post_time.as_micros() - pre_time.as_micros(),
+	     post_time.as_micros())
 	};
 
 	delays.push(delay);
@@ -74,6 +77,7 @@ fn main() {
 	    seq: *pre_seq,
 	    dropped: dropped,
 	    delay_us: delay,
+	    arrived_us: post_us,
 	};
 	csv_writer.serialize(entry).unwrap();
 	csv_writer.flush().unwrap();
