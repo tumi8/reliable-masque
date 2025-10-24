@@ -163,7 +163,8 @@ def write_loss_info(dropped, inner_loss_info, outpath, filename):
             
             
 class Experiment:
-    def __init__(self, outpath, dut, *pathconfigs):
+    def __init__(self, outpath, dut, logging, *pathconfigs):
+        self.running = True
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs[0]}")
 
         self.dut = dut
@@ -171,6 +172,11 @@ class Experiment:
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
+
+        if logging:
+            masque_prefix = "RUST_LOG=trace "
+        else:
+            masque_prefix = ""
 
         match self.dut:
             case DuT.wireguard:
@@ -187,12 +193,12 @@ class Experiment:
                 self.client_command = f"ip netns exec client openvpn --proto tcp-client --dev tun_client --remote 192.168.101.1 1194 tcp-client --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.datagrams:
-                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
                 
             case DuT.streams:
-                self.server_command = f"RUST_LOG=trace ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 --capsules > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"RUST_LOG=trace ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 --capsules > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
                 
             case _:
                 raise ValueError("not yet implemented")
