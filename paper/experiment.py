@@ -344,7 +344,8 @@ class Experiment:
 
         print("Writing device stats for segment 1 right")
         os.system(f"ip netns exec server ip -s -s -j link show dev vr1 > {self.outpath}/vr1_stats.js")
-        exit()
+
+        self.running = False
 
             
     def run(self, runtime=float("inf")):
@@ -434,6 +435,8 @@ class Experiment:
             if time.time() - start_time > runtime:
                 self.shutdown()
                 break
+            if not self.running:
+                break
                 
         
     def postprocess(self):
@@ -468,9 +471,12 @@ if __name__ == "__main__":
 
     print("Creating experiment")
 
-    e = Experiment(pathlib.Path(args.outpath), DuT[args.dut], list(zip(
-        [PathSegment[seg] for seg in args.segments],
-        [PathImpairments[imp] for imp in args.impairments])))
+    e = Experiment(pathlib.Path(args.outpath),
+                   DuT[args.dut],
+                   False,
+                   list(zip(
+                       [PathSegment[seg] for seg in args.segments],
+                       [PathImpairments[imp] for imp in args.impairments])))
 
     match args.action:
         case "create":

@@ -49,17 +49,20 @@ if __name__ == "__main__":
                 '-'.join([ impairment.name for impairment in path_impairments ])
             
             print(f"Initializing experiment {outpath}")
+            pathconfigs = list(zip(
+                path_segments,
+                path_impairments))
+
             e = Experiment(outpath,
                            dut,
-                           list(zip(
-                               path_segments,
-                               path_impairments)))
+                           False,
+                           pathconfigs)
             
             print(f"Creating experiment network for {outpath}")
             e.create_network()
 
             print(f"Running experiment {outpath}")
-            e.run(15)
+            e.run(20)
             print(f"Postprocessing experiment {outpath}")
             e.postprocess()
 
