@@ -138,51 +138,36 @@ def parse_inner_loss_info(outpath):
 def write_loss_info(dropped, inner_loss_info, outpath, filename):
     # server ip: 101.1
     # client ip 101.2
-    vl1_tx_pkts = int(subprocess.check_output(
-        ["tcpdump", "-r", f"{outpath}/vl1.pcap", "--count",  "dst", "host", "192.168.101.1"])
-                  .decode("ascii")
-                  .split(" ")
-                  [0])
-    vl1_rx_pkts = int(subprocess.check_output(
-        ["tcpdump", "-r", f"{outpath}/vl1.pcap", "--count",  "dst", "host", "192.168.101.2"])
-                  .decode("ascii")
-                  .split(" ")
-                  [0])
+    vl1_rx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "client", "iptables" ,"-L", "INPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
 
-    vr1_tx_pkts = int(subprocess.check_output(
-        ["tcpdump", "-r", f"{outpath}/vr1.pcap", "--count",  "dst", "host", "192.168.101.2"])
-                  .decode("ascii")
-                  .split(" ")
-                  [0])
+    vl1_tx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "client", "iptables" ,"-L", "OUTPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
 
-    vr1_rx_pkts = int(subprocess.check_output(
-        ["tcpdump", "-r", f"{outpath}/vr1.pcap", "--count",  "dst", "host", "192.168.101.1"])
-                  .decode("ascii")
-                  .split(" ")
-                  [0])
+    vr1_rx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "server", "iptables" ,"-L", "INPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
+
+    vr1_tx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "server", "iptables" ,"-L", "OUTPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
 
     e2e_total = len(dropped)
     e2e_arrived = len(list(filter(lambda x: not x, dropped)))
     e2e_lost = len(list(filter(lambda x: x, dropped)))
     e2e_loss_percentage = (e2e_lost / e2e_total) * 100.0
 
-    inner_lr_loss = (vl1_tx_pkts - vr1_rx_pkts) / vl1_tx_pkts
-    inner_rl_loss = (vr1_tx_pkts - vl1_rx_pkts) / vr1_tx_pkts
+    inner_lr_loss = 100 * (vl1_tx_pkts - vr1_rx_pkts) / vl1_tx_pkts
+    inner_rl_loss = 100 * (vr1_tx_pkts - vl1_rx_pkts) / vr1_tx_pkts
     
     prefix = str(outpath).replace("/", "-")
     
     with open(outpath / filename, 'w') as f:
         f.write(
-            f"""\\def\\e2e-{prefix}-total{{e2e_total}}
-\\def\\e2e-{prefix}-arrived{{e2e_arrived}}
-\\def\\e2e-{prefix}-lost{{e2e_lost}}
-\\def\\e2e-{prefix}-percentage{{e2e_loss_percentage}}
-\\def\\vl1-{prefix}-rx-pkts{{vl1_rx_pkts}}
-\\def\\vl1-{prefix}-tx-pkts{{vl1_tx_pkts}}
-\\def\\vr1-{prefix}-rx-pkts{{vr1_rx_pkts}}
-\\def\\vr1-{prefix}-tx-pkts{{vr1_tx_pkts}}
-\\def\\inner-{prefix}-lr-loss{{inner_lr_loss}}
-\\def\\inner-{prefix}-rl-loss{{inner_rl_loss}}
+            f"""\\def\\e2e-{prefix}-total{{{e2e_total}}}
+\\def\\e2e-{prefix}-arrived{{{e2e_arrived}}}
+\\def\\e2e-{prefix}-lost{{{e2e_lost}}}
+\\def\\e2e-{prefix}-percentage{{{e2e_loss_percentage}}}
+\\def\\vl1-{prefix}-rx-pkts{{{vl1_rx_pkts}}}
+\\def\\vl1-{prefix}-tx-pkts{{{vl1_tx_pkts}}}
+\\def\\vr1-{prefix}-rx-pkts{{{vr1_rx_pkts}}}
+\\def\\vr1-{prefix}-tx-pkts{{{vr1_tx_pkts}}}
+\\def\\inner-{prefix}-lr-loss{{{inner_lr_loss}}}
+\\def\\inner-{prefix}-rl-loss{{{inner_rl_loss}}}
 """)
             
             
@@ -344,12 +329,6 @@ class Experiment:
         self.tcpdump_server_handle.terminate()
         self.tcpdump_client_handle.wait()
         self.tcpdump_server_handle.wait()
-
-        print("Killing tcpdump at vl1 and vr1 interfaces")
-        self.tcpdump_vl1_handle.terminate()
-        self.tcpdump_vr1_handle.terminate()
-        self.tcpdump_vl1_handle.wait()
-        self.tcpdump_vr1_handle.wait()
         
         if self.dut == DuT.wireguard:
             print("Deleting client and server wireguard interfaces")
@@ -380,15 +359,11 @@ class Experiment:
             
     def run(self, runtime=float("inf")):
 
-        print("Starting tcpdump on client vl1 interface")
-        self.tcpdump_vl1_handle = subprocess.Popen(
-            f"ip netns exec client tcpdump -w {self.outpath}/vl1.pcap -s 128 -i vl1 > {self.outpath}/tcpdump_vl1_out 2> {self.outpath}/tcpdump_vl1_err",
-            shell=True)
-
-        print("Starting tcpdump on server vr1 interface")
-        self.tcpdump_vr1_handle = subprocess.Popen(
-            f"ip netns exec server tcpdump -w {self.outpath}/vr1.pcap -s 128 -i vr1 > {self.outpath}/tcpdump_vr1_out 2> {self.outpath}/tcpdump_vr1_err",
-            shell=True)
+        print("Add iptable rules for vl1 and vr1 interfaces")
+        os.system("ip netns exec client iptables -A INPUT -i vl1")
+        os.system("ip netns exec client iptables -A OUTPUT -o vl1")
+        os.system("ip netns exec server iptables -A INPUT -i vr1")
+        os.system("ip netns exec server iptables -A OUTPUT -o vr1")
 
         if self.dut == DuT.wireguard:
             print(f"Setting up wireguard server")
