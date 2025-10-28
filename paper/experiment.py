@@ -51,7 +51,7 @@ class PathImpairments(IntEnum):
             case PathImpairments.random_loss:
                 return "delay 25ms loss random 1%"
             case PathImpairments.burst_loss:
-                return "delay 25ms loss gemodel 0.005 0.25 0.95 0.005"
+                return "delay 25ms loss gemodel 0.5% 25% 95% 0.5%"
             case PathImpairments.high_delay:
                 return "delay 50ms"
     
