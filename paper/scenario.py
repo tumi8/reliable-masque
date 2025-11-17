@@ -10,6 +10,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser("Run scenario")
     parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
     parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
+    parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
     
     args = parser.parse_args()
     
@@ -29,23 +30,27 @@ if __name__ == "__main__":
         case "multipath":
             duts = [DuT.multipath]
             path_segments = [PathSegment.first_direct, PathSegment.second_direct]
-            impairments = [ [PathImpairment.normal, pi] for pi in PathImpairments[:1] ]
+            impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments[:1] ]
         case "diversity":
             duts = [DuT.masque_paths]
             path_segments = list(PathSegment) #all
-            impairments = [ [PathImpairment.high_delay, # direct 1
-                             PathImpairment.high_delay, # direct 2
-                             PathImpairment.normal, # masque 1
-                             PathImpairment.high_delay, # masque 2
-                             PathImpairment.normal, # masque_server
+            impairments = [ [PathImpairments.high_delay, # direct 1
+                             PathImpairments.high_delay, # direct 2
+                             PathImpairments.normal, # masque 1
+                             PathImpairments.high_delay, # masque 2
+                             PathImpairments.normal, # masque_server
                              ]]
         case _:
             raise ValueError("unsupported argument")
 
     if args.duts:
-        print(f"Running with DuTs {args.duts}")
-        duts = [DuT[dut] for dut in args.duts]
+        duts = [DuT[dut] for dut in args.duts if DuT[dut] in duts]
+    print(f"Running with DuTs {duts}")
 
+    if args.impairments:
+        impairments = [[PathImpairments[impairment]] for impairment in args.impairments if [PathImpairments[impairment]] in impairments]
+    print(f"Running with impairments {impairments}")
+        
     for dut in duts:
         for path_impairments in impairments:
             outpath = pathlib.Path("./results") / \
