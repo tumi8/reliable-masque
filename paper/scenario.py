@@ -9,7 +9,8 @@ import pathlib
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Run scenario")
     parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
-
+    parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
+    
     args = parser.parse_args()
     
     match args.scenario:
@@ -40,7 +41,11 @@ if __name__ == "__main__":
                              ]]
         case _:
             raise ValueError("unsupported argument")
-        
+
+    if args.duts:
+        print(f"Running with DuTs {args.duts}")
+        duts = [DuT[dut] for dut in args.duts]
+
     for dut in duts:
         for path_impairments in impairments:
             outpath = pathlib.Path("./results") / \
