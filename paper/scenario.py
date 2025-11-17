@@ -11,6 +11,7 @@ if __name__ == "__main__":
     parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
     parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
     parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
+    parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
     
     args = parser.parse_args()
     
@@ -50,36 +51,45 @@ if __name__ == "__main__":
     if args.impairments:
         impairments = [[PathImpairments[impairment]] for impairment in args.impairments if [PathImpairments[impairment]] in impairments]
     print(f"Running with impairments {impairments}")
-        
+
+    steps = ["create", "run", "postprocess", "destroy"]
+    if args.step:
+        steps = [args.step]
+
+    print(f"Running steps {steps}")
+
     for dut in duts:
         for path_impairments in impairments:
             outpath = pathlib.Path("./results") / \
                 args.scenario / \
                 DuT(dut).name / \
                 '-'.join([ impairment.name for impairment in path_impairments ])
-            
-            print(f"Initializing experiment {outpath}")
             pathconfigs = list(zip(
                 path_segments,
                 path_impairments))
-
+            
             e = Experiment(outpath,
                            dut,
                            False,
                            pathconfigs)
+
+            for step in steps:
+                match step:
+                    case "create":
+                        print(f"Initializing experiment {outpath}")
             
-            print(f"Creating experiment network for {outpath}")
-            e.create_network()
-
-            print(f"Running experiment {outpath}")
-            e.run(20)
-            print(f"Postprocessing experiment {outpath}")
-            e.postprocess()
-
-            print(f"Destroying experiment network {outpath}")
-            e.destroy_network()
-
-            print()
-            print()
+                        print(f"Creating experiment network for {outpath}")
+                        e.create_network()
+                    case "run":
+                        print(f"Running experiment {outpath}")
+                        e.run(20)
+                    case "postprocess":
+                        print(f"Postprocessing experiment {outpath}")
+                        e.postprocess()
+                    case "destroy":
+                        print(f"Destroying experiment network {outpath}")
+                        e.destroy_network()
+        print()
+        print()
 
             
