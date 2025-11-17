@@ -45,6 +45,7 @@
 	    iperf
 	    openvpn
 	    wireguard-tools
+	    iptables
           ];
           buildInputs = with pkgs; [];
         in with pkgs;
