@@ -161,13 +161,13 @@ def write_loss_info(dropped, inner_loss_info, outpath, filename):
             f"""\\newcommand\\Outer{prefix}Total{{{e2e_total}}}
 \\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}
 \\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}
-\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage}}}
+\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}
 \\newcommand\\Vl{prefix}Rx{{{vl1_rx_pkts}}}
 \\newcommand\\Vl{prefix}Tx{{{vl1_tx_pkts}}}
 \\newcommand\\Vr{prefix}Rx{{{vr1_rx_pkts}}}
 \\newcommand\\Vr{prefix}Tx{{{vr1_tx_pkts}}}
-\\newcommand\\Inner{prefix}LrLoss{{{inner_lr_loss}}}
-\\newcommand\\Inner{prefix}RlLoss{{{inner_rl_loss}}}
+\\newcommand\\Inner{prefix}LrLoss{{{inner_lr_loss:.2f}}}
+\\newcommand\\Inner{prefix}RlLoss{{{inner_rl_loss:.2f}}}
 """)
             
             
