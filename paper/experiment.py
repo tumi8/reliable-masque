@@ -154,20 +154,20 @@ def write_loss_info(dropped, inner_loss_info, outpath, filename):
     inner_lr_loss = 100 * (vl1_tx_pkts - vr1_rx_pkts) / vl1_tx_pkts
     inner_rl_loss = 100 * (vr1_tx_pkts - vl1_rx_pkts) / vr1_tx_pkts
     
-    prefix = str(outpath).replace("/", "-")
+    prefix = "".join([ p.replace("_", "").capitalize() for p in outpath.parts ])
     
     with open(outpath / filename, 'w') as f:
         f.write(
-            f"""\\def\\e2e-{prefix}-total{{{e2e_total}}}
-\\def\\e2e-{prefix}-arrived{{{e2e_arrived}}}
-\\def\\e2e-{prefix}-lost{{{e2e_lost}}}
-\\def\\e2e-{prefix}-percentage{{{e2e_loss_percentage}}}
-\\def\\vl1-{prefix}-rx-pkts{{{vl1_rx_pkts}}}
-\\def\\vl1-{prefix}-tx-pkts{{{vl1_tx_pkts}}}
-\\def\\vr1-{prefix}-rx-pkts{{{vr1_rx_pkts}}}
-\\def\\vr1-{prefix}-tx-pkts{{{vr1_tx_pkts}}}
-\\def\\inner-{prefix}-lr-loss{{{inner_lr_loss}}}
-\\def\\inner-{prefix}-rl-loss{{{inner_rl_loss}}}
+            f"""\\newcommand\\Outer{prefix}Total{{{e2e_total}}}
+\\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}
+\\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}
+\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage}}}
+\\newcommand\\Vl{prefix}Rx{{{vl1_rx_pkts}}}
+\\newcommand\\Vl{prefix}Tx{{{vl1_tx_pkts}}}
+\\newcommand\\Vr{prefix}Rx{{{vr1_rx_pkts}}}
+\\newcommand\\Vr{prefix}Tx{{{vr1_tx_pkts}}}
+\\newcommand\\Inner{prefix}LrLoss{{{inner_lr_loss}}}
+\\newcommand\\Inner{prefix}RlLoss{{{inner_rl_loss}}}
 """)
             
             
