@@ -59,7 +59,7 @@ impl HttpQuicConfigProvider for CommonArgs {
         config.enable_dgram(true, 1000, 1000);
 	config.set_active_connection_id_limit(self.active_connection_id_limit);
         config.set_initial_max_path_id(self.initial_max_paths);
-	config.set_cc_algorithm_name("bbr2").unwrap();
+	config.set_cc_algorithm_name("bbr").unwrap();
         config
     }
 

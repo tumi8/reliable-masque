@@ -134,7 +134,7 @@ def parse_inner_loss_info(outpath):
         ret['vr1_rx_pkts'] = data[0]['stats64']['rx']['packets']
         ret['vr1_tx_pkts'] = data[0]['stats64']['tx']['packets']
     return ret
-        
+
 def write_loss_info(dropped, inner_loss_info, outpath, filename):
     # server ip: 101.1
     # client ip 101.2
@@ -307,6 +307,12 @@ class Experiment:
                             os.system(f"ip netns exec server tc qdisc add dev vr{segment} root netem {impairment.netem_config}")
 
             ip.close()
+
+            print("Ensure bbr Kernel module is loaded")
+            os.system("modprobe tcp_bbr")
+            print("Setting congestion control to bbr")
+            os.system("sysctl net.ipv4.tcp_congestion_control=bbr")
+            
             print("Done")
         except Exception as e:
             print("Something went wrong, cleaning up")
