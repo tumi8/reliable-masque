@@ -4,10 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use std::io;
 use std::fmt::Debug;
-use std::ops::Add;
-use std::iter::Sum;
 
-use itertools::Itertools;
 
 use std::convert::TryInto;
 
