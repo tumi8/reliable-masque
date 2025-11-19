@@ -489,6 +489,7 @@ if __name__ == "__main__":
     parser.add_argument('dut', choices=DuT.__members__.keys())
     parser.add_argument('-s', '--segments', choices=PathSegment.__members__.keys(), nargs="+")
     parser.add_argument('-i', '--impairments', choices=PathImpairments.__members__.keys(), nargs="+")
+    parser.add_argument('--logging', action='store_true')
 
     args = parser.parse_args()
     
@@ -498,7 +499,7 @@ if __name__ == "__main__":
 
     e = Experiment(pathlib.Path(args.outpath),
                    DuT[args.dut],
-                   False,
+                   args.logging,
                    list(zip(
                        [PathSegment[seg] for seg in args.segments],
                        [PathImpairments[imp] for imp in args.impairments])))
