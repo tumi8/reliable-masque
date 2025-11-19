@@ -22,6 +22,7 @@
 	  pythonEnv = pkgs.python3.withPackages (python-pkgs: with python-pkgs; [
 	    pyroute2
 	    numpy
+	    psutil
 	  ]);
           nativeBuildInputs = with pkgs; [
             rust-bin.stable.latest.default

@@ -12,7 +12,7 @@ from enum import IntEnum, auto
 import pathlib
 import os
 import json
-
+import psutil
 import numpy as np
 
 import csv
@@ -54,7 +54,16 @@ class PathImpairments(IntEnum):
                 return "delay 25ms loss gemodel 0.5% 25% 95% 0.5%"
             case PathImpairments.high_delay:
                 return "delay 50ms"
-    
+
+
+def terminate(proc_pid):
+    process = psutil.Process(proc_pid)
+    for proc in process.children(recursive=True):
+        proc.terminate()
+        proc.wait()
+    process.terminate()
+    process.wait()
+
 def cdf(data):
     dat = np.array(data)
     x, CDF_counts = np.unique(dat, return_counts = True)
@@ -325,16 +334,13 @@ class Experiment:
         atexit.unregister(self.shutdown)
 
         print("Killing iperf3 client and server")
-        self.iperf3_client_handle.terminate()
-        self.iperf3_client_handle.wait()
-        self.iperf3_server_handle.terminate()
-        self.iperf3_server_handle.wait()
+        
+        terminate(self.iperf3_client_handle.pid)
+        terminate(self.iperf3_server_handle.pid)
 
         print("Killing tcpdump at client and server tun interfaces")
-        self.tcpdump_client_handle.terminate()
-        self.tcpdump_server_handle.terminate()
-        self.tcpdump_client_handle.wait()
-        self.tcpdump_server_handle.wait()
+        terminate(self.tcpdump_client_handle.pid)
+        terminate(self.tcpdump_server_handle.pid)
         
         if self.dut == DuT.wireguard:
             print("Deleting client and server wireguard interfaces")
@@ -342,14 +348,9 @@ class Experiment:
             os.system("ip netns exec server ip link delete tun_server")
         else:
             print("Killing client and server")
-            self.client_handle.terminate()
+            terminate(self.client_handle.pid)
             time.sleep(1)
-            self.server_handle.terminate()
-
-            print("Waiting for client to terminate")
-            self.client_handle.wait()
-            print("Waiting for server to terminate")
-            self.server_handle.wait()
+            terminate(self.server_handle.pid)
             print("Exited")
 
         print("Waiting so that all packets can arrive")
@@ -423,11 +424,13 @@ class Experiment:
         self.iperf3_server_handle = subprocess.Popen(
             f"ip netns exec server iperf3 -s > {self.outpath}/iperf3_server_out 2> {self.outpath}/iperf3_server_err",
             shell=True)
+
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
             f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 12M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
+
         
         # check commands
         atexit.register(self.shutdown)
@@ -446,11 +449,21 @@ class Experiment:
                     break
             if time.time() - start_time > runtime:
                 self.shutdown()
-                break
+                return
             if not self.running:
-                break
-                
+                return
+
+    @property
+    def get_tex_prefix(self):
+        "".join([ p.replace("_", "").capitalize() for p in self.outpath.parts ])
         
+    def get_e2e_loss_tex_macro(self):
+        return f"\\Outer{self.get_tex_prefix}Percentage"
+
+    def get_inner_loss_tex_macro(self):
+        return f"\\Inner{self.get_tex_prefix}LrLoss"
+
+    
     def postprocess(self):
         print("Analyzing pcaps and extracting delay information")
         subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
