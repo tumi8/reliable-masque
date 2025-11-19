@@ -12,9 +12,11 @@ if __name__ == "__main__":
     parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
     parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
     parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
+    parser.add_argument("--logging", action="store_true")
     
     args = parser.parse_args()
-    
+    logging = args.logging
+        
     match args.scenario:
         case "none":
             duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
@@ -67,10 +69,10 @@ if __name__ == "__main__":
             pathconfigs = list(zip(
                 path_segments,
                 path_impairments))
-            
+
             e = Experiment(outpath,
                            dut,
-                           False,
+                           logging,
                            pathconfigs)
 
             for step in steps:
