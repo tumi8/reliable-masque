@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
@@ -407,8 +407,9 @@ impl ServerHandler {
             Err(quiche::h3::Error::StreamBlocked) => {
                 let response = PartialResponse {
                     headers: Some(response_headers),
-                    body: Vec::new(),
+                    body: VecDeque::new(),
                     written: 0,
+		    fin: true,
                 };
 
                 client.partial_responses.insert(stream_id, response);

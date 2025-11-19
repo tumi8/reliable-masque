@@ -1,8 +1,9 @@
 use quiche::h3;
 
-use crate::connection::Http3Connection;
+use crate::connection::{Http3Connection, PartialResponse};
 
 use super::capsules::Capsule;
+
 
 /// all states require at least one byte
 #[derive(Debug)]
@@ -138,27 +139,36 @@ impl Stream {
         let mut buf = vec![42; capsule_length];
         let mut d = octets::OctetsMut::with_slice(buf.as_mut_slice());
         capsule.to_bytes(&mut d)?;
-        // FIXME: partial write support
-	if !peer.quic_conn.stream_writable(self.id,
-					   // add some bytes for headers
-					   capsule_length + 100)? {
-	    warn!("Not enough capacity for requested {}B in stream {}", capsule_length, self.id);
-	    return Err(h3::Error::StreamBlocked);
-	}
-        match peer
-            .h3_conn
-            .send_body(&mut peer.quic_conn, self.id, &buf, false)
-        {
-            Ok(written) => {
-		// this should not panic in practice since caught above
-                assert_eq!(written, capsule_length);
-            },
-            Err(h3::Error::Done) => {
-		warn!("Could not send capsule, stream might be blocked");
-		return Err(h3::Error::Done);
-	    },
-            Err(e) => return Err(e),
-        }
+
+	// insert or update
+	peer.partial_responses.insert(self.id,
+				      PartialResponse {
+					  headers: None,
+					  body: buf.into(),
+					  written: 0,
+					  fin: false,
+				      });
+        // // FIXME: partial write support
+	// if !peer.quic_conn.stream_writable(self.id,
+	// 				   // add some bytes for headers
+	// 				   capsule_length + 100)? {
+	//     warn!("Not enough capacity for requested {}B in stream {}", capsule_length, self.id);
+	//     return Err(h3::Error::StreamBlocked);
+	// }
+        // match peer
+        //     .h3_conn
+        //     .send_body(&mut peer.quic_conn, self.id, &buf, false)
+        // {
+        //     Ok(written) => {
+	// 	// this should not panic in practice since caught above
+        //         assert_eq!(written, capsule_length);
+        //     },
+        //     Err(h3::Error::Done) => {
+	// 	warn!("Could not send capsule, stream might be blocked");
+	// 	return Err(h3::Error::Done);
+	//     },
+        //     Err(e) => return Err(e),
+        // }
         Ok(())
     }
 }

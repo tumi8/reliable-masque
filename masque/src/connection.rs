@@ -13,6 +13,7 @@ use quiche::ConnectionId;
 use ring::rand::*;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 
 use crate::args;
 use crate::args::HttpQuicConfigProvider;
@@ -706,9 +707,11 @@ pub fn make_qlog_writer(
 pub struct PartialResponse {
     pub headers: Option<Vec<quiche::h3::Header>>,
 
-    pub body: Vec<u8>,
+    pub body: VecDeque<u8>,
 
     pub written: usize,
+
+    pub fin: bool,
 }
 
 pub struct Http3Connection {
@@ -805,26 +808,52 @@ impl Http3Connection {
 
         resp.headers = None;
 
-        let body = &resp.body[resp.written..];
+        // let body = &resp.body[resp.written..];
+	while !resp.body.is_empty() {
+	    let (chunk, _rest) = resp.body.as_slices();
+	    let written = match self.h3_conn.send_body(conn, stream_id, chunk, resp.fin) {
+		Ok(n) => {
+		    // written n bytes, split off front
+		    resp.body = resp.body.split_off(n);
+		    n
+		},
 
-        let written = match self.h3_conn.send_body(conn, stream_id, body, true) {
-            Ok(v) => v,
+		Err(quiche::h3::Error::Done) => {
+		    // stream is blocked
+		    0
+		},
+		Err(e) => {
+                    self.partial_responses.remove(&stream_id);
+		    
+                    error!("{} stream send failed {:?}", conn.trace_id(), e);
+                    return;
+		},
+	    };
+	    
+	    resp.written += written;
+	    
+            if resp.written == resp.body.len() {
+		self.partial_responses.remove(&stream_id);
+            }
 
-            Err(quiche::h3::Error::Done) => 0,
+	    if written == 0 {
+		break;
+	    }
+	}
+	
+        // let written = match self.h3_conn.send_body(conn, stream_id, body, true) {
+        //     Ok(v) => v,
 
-            Err(e) => {
-                self.partial_responses.remove(&stream_id);
+        //     Err(quiche::h3::Error::Done) => 0,
 
-                error!("{} stream send failed {:?}", conn.trace_id(), e);
-                return;
-            },
-        };
+        //     Err(e) => {
+        //         self.partial_responses.remove(&stream_id);
 
-        resp.written += written;
+        //         error!("{} stream send failed {:?}", conn.trace_id(), e);
+        //         return;
+        //     },
+        // };
 
-        if resp.written == resp.body.len() {
-            self.partial_responses.remove(&stream_id);
-        }
     }
 
     // TODO: add error forwarding here
