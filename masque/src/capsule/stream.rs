@@ -142,12 +142,13 @@ impl Stream {
         capsule.to_bytes(&mut d)?;
 
 	// insert or update
+	let mut to_append = VecDeque::from(buf);
 	peer.partial_responses
 	    .entry(self.id)
-	    .and_modify(|resp| resp.body.append(&mut VecDeque::from(buf)))
+	    .and_modify(|resp| resp.body.append(&mut to_append))
 	    .or_insert( PartialResponse {
 		headers: None,
-		body: buf.into(),
+		body: to_append,
 		written: 0,
 		fin: false,
 	    });
