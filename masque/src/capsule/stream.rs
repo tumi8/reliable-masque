@@ -4,6 +4,7 @@ use crate::connection::{Http3Connection, PartialResponse};
 
 use super::capsules::Capsule;
 
+use std::collections::VecDeque;
 
 /// all states require at least one byte
 #[derive(Debug)]
@@ -141,13 +142,15 @@ impl Stream {
         capsule.to_bytes(&mut d)?;
 
 	// insert or update
-	peer.partial_responses.insert(self.id,
-				      PartialResponse {
-					  headers: None,
-					  body: buf.into(),
-					  written: 0,
-					  fin: false,
-				      });
+	peer.partial_responses
+	    .entry(self.id)
+	    .and_modify(|resp| resp.body.append(&mut VecDeque::from(buf)))
+	    .or_insert( PartialResponse {
+		headers: None,
+		body: buf.into(),
+		written: 0,
+		fin: false,
+	    });
         // // FIXME: partial write support
 	// if !peer.quic_conn.stream_writable(self.id,
 	// 				   // add some bytes for headers
