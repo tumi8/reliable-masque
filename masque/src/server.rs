@@ -409,7 +409,7 @@ impl ServerHandler {
                     headers: Some(response_headers),
                     body: VecDeque::new(),
                     written: 0,
-		    fin: true,
+		    fin: false,
                 };
 
                 client.partial_responses.insert(stream_id, response);

@@ -134,9 +134,13 @@ impl Stream {
     pub fn send_capsule(
         &mut self, peer: &mut Http3Connection, capsule: Capsule,
     ) -> h3::Result<()> {
+
         // potentially huge buffer, might limit this. However, capsules should not
         // have that large of a size
         let capsule_length = capsule.total_length();
+	
+	trace!("Trying to send a capsule of length {capsule_length} on stream {}", self.id);
+	
         let mut buf = vec![42; capsule_length];
         let mut d = octets::OctetsMut::with_slice(buf.as_mut_slice());
         capsule.to_bytes(&mut d)?;

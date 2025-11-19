@@ -245,6 +245,9 @@ impl<S: Socket> ConnectionManager<S> {
                             sender.send(conn_id).unwrap();
                         }
                     }
+		    for h3_peer in self.h3_peers.values_mut() {
+			h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
+		    }
                 }
             }
 
@@ -740,7 +743,7 @@ impl Http3Connection {
         }
     }
 
-    fn handle_events(
+    pub fn handle_events(
         &mut self, event_handler: &mut dyn Http3EventHandler,
         socket: &mut dyn Socket,
     ) {
@@ -791,11 +794,21 @@ impl Http3Connection {
 
         let resp = self.partial_responses.get_mut(&stream_id).unwrap();
 
+	let fin = if resp.body.is_empty() {
+	    false 
+	} else {
+	    resp.fin
+	};
+	
         if let Some(ref headers) = resp.headers {
-            match self.h3_conn.send_response(conn, stream_id, headers, false) {
-                Ok(_) => (),
+            match self.h3_conn.send_response(conn, stream_id, headers, fin) {
+                Ok(_) => {
+		    debug!("Sent header");
+		    ()
+		},
 
                 Err(quiche::h3::Error::StreamBlocked) => {
+		    warn!("Failed to send headers, stream is blocked");
                     return;
                 },
 
@@ -808,17 +821,19 @@ impl Http3Connection {
 
         resp.headers = None;
 
-        // let body = &resp.body[resp.written..];
 	while !resp.body.is_empty() {
 	    let (chunk, _rest) = resp.body.as_slices();
-	    let written = match self.h3_conn.send_body(conn, stream_id, chunk, resp.fin) {
+	    let written = match self.h3_conn.send_body(conn, stream_id, chunk, fin) {
 		Ok(n) => {
 		    // written n bytes, split off front
-		    resp.body = resp.body.split_off(n);
+		    debug!("Written body of {n} bytes to stream {stream_id}");
+		    let new_body = resp.body.split_off(n);
+		    resp.body = new_body;
 		    n
 		},
 
 		Err(quiche::h3::Error::Done) => {
+		    debug!("Could not send body on stream {stream_id}, stream is blocked");
 		    // stream is blocked
 		    0
 		},
