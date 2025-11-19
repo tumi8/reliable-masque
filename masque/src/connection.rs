@@ -832,13 +832,13 @@ impl Http3Connection {
 	    
 	    resp.written += written;
 	    
-            if resp.written == resp.body.len() {
-		self.partial_responses.remove(&stream_id);
-            }
-
 	    if written == 0 {
 		break;
 	    }
+	}
+
+	if resp.body.is_empty() {
+	    self.partial_responses.remove(&stream_id);
 	}
 	
         // let written = match self.h3_conn.send_body(conn, stream_id, body, true) {
