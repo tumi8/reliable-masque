@@ -245,11 +245,12 @@ impl<S: Socket> ConnectionManager<S> {
                             sender.send(conn_id).unwrap();
                         }
                     }
-		    for h3_peer in self.h3_peers.values_mut() {
-			h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
-		    }
                 }
             }
+	    
+	    for h3_peer in self.h3_peers.values_mut() {
+		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
+	    }
 
 	    trace!("Fell through");
             self.send_packets(buf);
@@ -450,8 +451,8 @@ impl<S: Socket> ConnectionManager<S> {
                 },
             };
         }
-        for h3_peer in self.h3_peers.values_mut() {
-            h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
+	for h3_peer in self.h3_peers.values_mut() {
+	    h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
         }
     }
 
