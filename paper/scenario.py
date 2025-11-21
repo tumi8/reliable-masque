@@ -33,7 +33,7 @@ if __name__ == "__main__":
         case "multipath":
             duts = [DuT.multipath]
             path_segments = [PathSegment.first_direct, PathSegment.second_direct]
-            impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments[:1] ]
+            impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments ]
         case "diversity":
             duts = [DuT.masque_paths]
             path_segments = list(PathSegment) #all

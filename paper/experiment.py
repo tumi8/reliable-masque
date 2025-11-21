@@ -47,7 +47,7 @@ class PathImpairments(IntEnum):
             case PathImpairments.normal:
                 return "delay 15ms limit 50000"
             case PathImpairments.bottleneck:
-                return "delay 15ms rate 6mbit limit 50000"
+                return "delay 15ms rate 1mbit limit 50000"
             case PathImpairments.random_loss:
                 return "delay 15ms loss random 1% limit 50000"
             case PathImpairments.burst_loss:
@@ -183,13 +183,14 @@ def write_loss_info(dropped, inner_loss_info, outpath, filename):
 class Experiment:
     def __init__(self, outpath, dut, logging, *pathconfigs):
         self.running = True
-        print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs[0]}")
+        print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs}")
 
         self.dut = dut
         self.outpath = outpath
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
+        print(self.pathconfigs)
 
         if logging:
             masque_prefix = "RUST_LOG=trace "
@@ -217,7 +218,11 @@ class Experiment:
             case DuT.streams:
                 self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 --capsules > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
                 self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- -p https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
-                
+
+            case DuT.multipath:
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --initial-max-paths 2 --active-connection-id-limit 10 --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- --initial-max-paths 2 --active-connection-id-limit 10 -a 192.168.101.2:0 -a 192.168.102.2:0 -p https://192.168.101.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+            
             case _:
                 raise ValueError("not yet implemented")
 
@@ -238,6 +243,8 @@ class Experiment:
             netns.create("server")
             netns.create("client")
             netns.create("masque")
+
+            print(self.pathconfigs)
             
             for segment, impairment in self.pathconfigs:
                 print(f"Creating veth pairs for segment {segment}")
