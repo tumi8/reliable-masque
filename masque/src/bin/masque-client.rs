@@ -179,6 +179,7 @@ async fn actual_main() {
     for address in args.addresses.iter().skip(1) { // skip the base socket
         let socket = create_socket(Some(*address), base_hop).await;
         multipath_sockets.push(socket);
+	trace!("Created multipath socket {}", address);
     }
 
     let mut hop_contexts = build_proxy_chain(base_socket, multipath_sockets, hops, &args, args.common_args.capsules).await;

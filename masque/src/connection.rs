@@ -249,6 +249,48 @@ impl<S: Socket> ConnectionManager<S> {
             }
 	    
 	    for h3_peer in self.h3_peers.values_mut() {
+		let conn = &mut h3_peer.quic_conn;
+                Self::handle_multipath_events(conn);
+
+                for path_id in conn.path_ids() {
+                    while conn.scids_left_on_path(path_id) > 0 {
+                        let (scid, reset_token) = generate_cid_and_reset_token(&rng);
+
+                        if conn
+                            .new_scid_on_path(path_id, &scid, reset_token, false)
+                            .is_err()
+                        {
+                            break;
+                        }
+
+                        info!(
+                            "{} path={} tx new cid={:?}",
+                            conn.trace_id(),
+                            path_id,
+                            scid,
+                        );
+                        self.multipath_seen_cids.insert(scid.into());
+                    }
+                }
+
+                // maybe add bool new_path_probed check if too many path_challenge frames
+                if self.server.is_none()
+                    && self.multipath_sockets.len() > 0
+                    && probed_paths < self.multipath_sockets.len()
+                    && conn.available_dcids() > 0
+                {
+                    let local = self.multipath_sockets.get(0).unwrap().local_addr().unwrap();
+                    let peer = h3_peer.peer_addr;
+
+                    match conn.probe_path(local, peer) {
+                        Ok((path_id, _)) => {
+                            info!("probe path id={} ({} -> {})", path_id, local, peer);
+                            probed_paths += 1;
+                        },
+                        Err(e) => error!("probe path ({} -> {}): {:?}", local, peer, e),
+                    }
+                }
+		
 		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
 	    }
 
@@ -562,6 +604,84 @@ impl<S: Socket> ConnectionManager<S> {
                 warn!("send() would block! Dropping packet here.");
                 None
             },
+        }
+    }
+
+    fn handle_multipath_events(conn: &mut Connection) {
+        while let Some((pid, qe)) = conn.path_event_next() {
+            match qe {
+                quiche::PathEvent::New(local_addr, peer_addr) => {
+                    info!(
+                        "{} Seen new path ({}, {}) with ID {}",
+                        conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid
+                    );
+
+                    // Directly probe the new path.
+                    conn
+                        .probe_path(local_addr, peer_addr)
+                        .map_err(|e| error!("cannot probe: {}", e))
+                        .ok();
+                },
+
+                quiche::PathEvent::Validated(local_addr, peer_addr) => {
+                    info!(
+                        "{} Path ({}, {}) with ID {} is now validated",
+                        conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid
+                    );
+                    if conn.is_multipath_enabled() {
+                        conn
+                            .set_active(local_addr, peer_addr, true)
+                            .map_err(|e| error!("cannot set path active: {}", e))
+                            .ok();
+                    }
+                },
+
+                quiche::PathEvent::FailedValidation(local_addr, peer_addr) => {
+                    info!(
+                        "{} Path ({}, {}) with ID {} failed validation",
+                        conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid
+                    );
+                },
+                quiche::PathEvent::Closed(local_addr, peer_addr, err, reason) => {
+                    info!(
+                        "{} Path ({}, {}) with ID {} is now closed and unusable; err = {} reason = {:?}",
+                        conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid,
+                        err,
+                        reason,
+                    );
+                },
+
+                quiche::PathEvent::ReusedSourceConnectionId(cid_seq, old, new) => {
+                    info!("");
+                },
+
+                quiche::PathEvent::PeerMigrated(local_addr, peer_addr) => {
+                    info!("");
+                },
+
+                quiche::PathEvent::PeerPathStatus(addr, path_status) => {
+                    info!(
+                        "Peer asks status {:?} for {:?} on path ID {}",
+                        path_status, addr, pid
+                    );
+                    conn
+                        .set_path_status(addr.0, addr.1, path_status, false)
+                        .map_err(|e| error!("cannot follow status request: {}", e))
+                        .ok();
+                },
+            }
         }
     }
 
@@ -993,4 +1113,17 @@ fn hex_dump(buf: &[u8]) -> String {
     let vec: Vec<String> = buf.iter().map(|b| format!("{:02x}", b)).collect();
 
     vec.join("")
+}
+
+/// Generate a new pair of Source Connection ID and reset token.
+pub fn generate_cid_and_reset_token<T: SecureRandom>(
+    rng: &T,
+) -> (quiche::ConnectionId<'static>, u128) {
+    let mut scid = [0; quiche::MAX_CONN_ID_LEN];
+    rng.fill(&mut scid).unwrap();
+    let scid = scid.to_vec().into();
+    let mut reset_token = [0; 16];
+    rng.fill(&mut reset_token).unwrap();
+    let reset_token = u128::from_be_bytes(reset_token);
+    (scid, reset_token)
 }
