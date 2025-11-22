@@ -21,7 +21,7 @@ use crate::args::MAX_DATAGRAM_SIZE;
 use crate::client::ClientHandler;
 use crate::identifier::ConnectionIdentifier;
 use crate::identifier::StreamIdentifier;
-use crate::socket::Socket;
+use crate::socket::{Sockets, Socket};
 use crate::tasks::ClientTaskSender;
 use crate::tasks::DatagramPayload;
 
@@ -34,7 +34,7 @@ use crate::tasks::DatagramPayload;
 pub trait Http3EventHandler: Send {
     fn handle_http3_event(
         &mut self, peer: &mut Http3Connection, stream_id: &u64,
-        http3_event: quiche::h3::Event, socket: &mut dyn Socket,
+        http3_event: quiche::h3::Event, sockets: &mut Sockets,
     );
     fn on_h3_ready(&mut self, _: &ConnectionIdentifier) {}
 
@@ -45,7 +45,7 @@ pub trait Http3EventHandler: Send {
     async fn task_ready(&mut self);
     fn handle_tasks(
         &mut self, peers: &mut HashMap<ConnectionIdentifier, Http3Connection>,
-        socket: &mut dyn Socket,
+        sockets: &mut Sockets,
     );
     // for quic-aware: use this and add socket to handle tasks
     fn on_unknown_cid_short_header(
@@ -54,7 +54,7 @@ pub trait Http3EventHandler: Send {
         warn!("unkown cid in short header");
     }
 
-    fn on_close(&mut self, peer: &mut Http3Connection, socket: &mut dyn Socket);
+    fn on_close(&mut self, peer: &mut Http3Connection, sockets: &mut Sockets);
 
     // not that pretty. But ok for now
     /// get connection task in case of client
@@ -69,6 +69,10 @@ pub struct ServerFields {
     no_retry: bool,
 }
 
+pub struct ClientFields {
+    initial_socket_addr: SocketAddr,
+}
+
 impl From<args::ServerArgs> for ServerFields {
     fn from(args: args::ServerArgs) -> Self {
         ServerFields {
@@ -77,23 +81,24 @@ impl From<args::ServerArgs> for ServerFields {
     }
 }
 
-pub struct MultipathData {
-    // multipath_sockets: RefCell<Vec<Arc<tokio::net::UdpSocket>>>,
-    multipath_sockets: Vec<tokio::net::UdpSocket>,
-    multipath_seen_cids: HashSet<ConnectionIdentifier>,
-}
+// pub struct MultipathData {
+//     // multipath_sockets: RefCell<Vec<Arc<tokio::net::UdpSocket>>>,
+//     multipath_sockets: Vec<tokio::net::UdpSocket>,
+//     multipath_seen_cids: HashSet<ConnectionIdentifier>,
+// }
 
-pub struct ConnectionManager<S: Socket> {
+pub struct ConnectionManager {
     server: Option<ServerFields>,
-    socket: S,
-    multipath_data: Arc<Mutex<MultipathData>>,
-    //multipath_data: MultipathData,
+    client: Option<ClientFields>,
+    sockets: Sockets,
+    // multipath_data: Arc<Mutex<MultipathData>>,
+    // multipath_data: MultipathData,
 
-    local_addr: std::net::SocketAddr,
     quic_config: quiche::Config,
     h3_config: quiche::h3::Config,
 
     conn_id_seed: ring::hmac::Key,
+    seen_cids: HashSet<ConnectionIdentifier>,
 
     event_handler: Box<dyn Http3EventHandler>,
 
@@ -103,21 +108,21 @@ pub struct ConnectionManager<S: Socket> {
     pub h3_peers: HashMap<ConnectionIdentifier, Http3Connection>,
 }
 
-impl<S: Socket> ConnectionManager<S> {
+impl ConnectionManager {
     pub fn new(
-        socket: S, config: Box<dyn HttpQuicConfigProvider>, pacing: bool,
-        server: Option<ServerFields>, event_handler: Box<dyn Http3EventHandler>,
-        multipath_sockets: Vec<tokio::net::UdpSocket>,
+        sockets: Sockets, config: Box<dyn HttpQuicConfigProvider>, pacing: bool,
+        server: Option<ServerFields>,
+	client: Option<ClientFields>,
+	event_handler: Box<dyn Http3EventHandler>,
     ) -> Self {
         let mut quic_config = config.get_quic_config();
         let h3_config = config.get_h3_config();
-        if pacing {
-            socket.pacing();
-        }
+        // if pacing {
+        //     socket.pacing();
+        // }
         let rng = SystemRandom::new();
         let conn_id_seed =
             ring::hmac::Key::generate(ring::hmac::HMAC_SHA256, &rng).unwrap();
-        let local_addr = socket.local_addr().unwrap();
         let mut keylog = None;
         if let Some(keylog_path) = std::env::var_os("SSLKEYLOGFILE") {
             let file = std::fs::OpenOptions::new()
@@ -130,29 +135,28 @@ impl<S: Socket> ConnectionManager<S> {
 
             quic_config.log_keys();
         }
-        info!("main socket listening on {}", socket.local_addr().unwrap(),);
-        for multipath_socket in multipath_sockets.iter() {
+        for socket in sockets.iter() {
             info!(
-                "Multipath socket listening on {}",
-                multipath_socket.local_addr().unwrap()
+                "Socket listening on {}",
+                socket.local_addr().unwrap()
             );
         }
 
-        let multipath_data = Arc::new(Mutex::new(MultipathData {
-            multipath_sockets,
-            multipath_seen_cids: HashSet::new(),
-        }));
+        // let multipath_data = Arc::new(Mutex::new(MultipathData {
+        //     multipath_sockets,
+        //     seen_cids: HashSet::new(),
+        // }));
 
         ConnectionManager {
             server,
-            socket,
-            multipath_data,
-            local_addr,
+	    client,
+            sockets,
 
             quic_config,
             h3_config,
 
             conn_id_seed,
+	    seen_cids: HashSet::new(),
             event_handler,
 
             keylog,
@@ -163,7 +167,7 @@ impl<S: Socket> ConnectionManager<S> {
     }
 
     fn connect_to_server(
-        &mut self, peer_addr: SocketAddr, domain: Option<String>,
+        &mut self, peer_addr: SocketAddr, domain: Option<String>, local_addr: std::net::SocketAddr,
     ) -> ConnectionIdentifier {
         self.server = None;
         // Generate a random source connection ID for the connection.
@@ -174,7 +178,7 @@ impl<S: Socket> ConnectionManager<S> {
         let mut conn = quiche::connect(
             domain.as_deref(),
             &scid,
-            self.local_addr,
+            local_addr,
             peer_addr,
             &mut self.quic_config,
         )
@@ -190,45 +194,47 @@ impl<S: Socket> ConnectionManager<S> {
         info!(
             "connecting to {:} from {:} with scid {}",
             peer_addr,
-            &self.local_addr,
+            &local_addr,
             hex_dump(&scid)
         );
         let scid: ConnectionIdentifier = scid.into();
         self.quic_peers.insert(scid.clone(), conn);
-        self.socket.add_client_cid(scid.clone());
+        self.sockets.get_mut(&local_addr).expect("should exist").add_client_cid(scid.clone());
         scid
     }
 
     pub async fn main_loop(mut self) {
+	let rng = SystemRandom::new();
+	
         let mut read_buffer = [0; 65535];
         let mut output_buffer = [0; MAX_DATAGRAM_SIZE];
         let buf = &mut read_buffer;
         let out = &mut output_buffer;
         // send out any already generated packets first
         self.send_packets(buf);
-	let mp_data = self.multipath_data.clone();
-	let mp_data_mut = mp_data.lock().await;
+	// let mp_data = self.multipath_data.clone();
+	//let mp_data_mut = mp_data.lock().await;
         loop {
             let timeout = time::sleep(self.get_shortest_timeout());
             let tasks = self.event_handler.task_ready();
-            let readable = self.socket.readable();
-	    let mut mp_futures = FuturesUnordered::new();
-	    let mp_futures_next = if mp_data_mut.multipath_sockets.is_empty() {
-		futures::future::pending().boxed() // never completes
-	    } else {
-		for mp_socket in mp_data_mut.multipath_sockets.iter() {
-		    mp_futures.push(mp_socket.readable());
+            //let readable = self.socket.readable();
+	    let mut sockets_readable = FuturesUnordered::new();
+	    // let socket_futures_next = if mp_data_mut.multipath_sockets.is_empty() {
+	    // 	futures::future::pending().boxed() // never completes
+	    // } else {
+	    for socket in self.sockets.iter() {
+		    sockets_readable.push(socket.readable());
 		}
-		Box::pin(mp_futures.next())
-	    };
+	    //Box::pin(mp_futures.next())
+	    // };
 
             tokio::select! {
-                _ = readable => {
-                    trace!("recv on main socket");
-                    self.process_socket_events(out, buf);
-                }
-                _ = mp_futures_next => {
-                    trace!("recv on multipath socket");
+                // _ = readable => {
+                //     trace!("recv on main socket");
+                //     self.process_socket_events(out, buf);
+                // }
+                _ = sockets_readable => {
+                    trace!("recv on socket");
                     self.process_socket_events(out, buf);
                 }
                 _ = timeout => {
@@ -237,11 +243,13 @@ impl<S: Socket> ConnectionManager<S> {
                 }
                 _ = tasks => {
 		    trace!("Task is ready");
-                    self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.socket);
+                    self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.sockets);
                     if self.server.is_none() {
                         let conn_tasks = self.event_handler.get_connection_tasks();
                         for (peer_addr, domain, sender) in conn_tasks {
-                            let conn_id = self.connect_to_server(peer_addr, domain);
+                            let conn_id = self.connect_to_server(peer_addr,
+								 domain,
+								 self.client.unwrap().initial_socket_addr);
                             sender.send(conn_id).unwrap();
                         }
                     }
@@ -249,8 +257,8 @@ impl<S: Socket> ConnectionManager<S> {
             }
 	    
 	    for h3_peer in self.h3_peers.values_mut() {
+                h3_peer.handle_multipath_events();
 		let conn = &mut h3_peer.quic_conn;
-                Self::handle_multipath_events(conn);
 
                 for path_id in conn.path_ids() {
                     while conn.scids_left_on_path(path_id) > 0 {
@@ -269,29 +277,40 @@ impl<S: Socket> ConnectionManager<S> {
                             path_id,
                             scid,
                         );
-                        self.multipath_seen_cids.insert(scid.into());
+                        self.seen_cids.insert(scid.into());
                     }
                 }
 
-                // maybe add bool new_path_probed check if too many path_challenge frames
-                if self.server.is_none()
-                    && self.multipath_sockets.len() > 0
-                    && probed_paths < self.multipath_sockets.len()
-                    && conn.available_dcids() > 0
-                {
-                    let local = self.multipath_sockets.get(0).unwrap().local_addr().unwrap();
-                    let peer = h3_peer.peer_addr;
+		for local_addr in self.sockets.keys() {
+		    // no paths associated yet with this local addr, so let's try to probe
+		    if conn.paths_iter(local_addr).count() == 0 {
+			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
+			match conn.probe_path(new_path_id, local_addr, h3_peer.peer_addr) {
+                            Ok((path_id, _cid)) => {
+				info!("probe path id={} ({} -> {})", path_id, local_addr, h3_peer.peer_addr);
+                            },
+                            Err(e) => error!("probe path ({} -> {}): {:?}", local_addr, h3_peer.peer_addr, e),
+			}
+		    }
+		}
+                // if self.server.is_none()
+                //     && self.sockets.len() > 1
+                //     && probed_paths < self.sockets.len() - 1
+                //     && conn.available_dcids() > 0
+                // {
+                //     let local = self.multipath_sockets.get(0).unwrap().local_addr().unwrap();
+                //     let peer = h3_peer.peer_addr;
 
-                    match conn.probe_path(local, peer) {
-                        Ok((path_id, _)) => {
-                            info!("probe path id={} ({} -> {})", path_id, local, peer);
-                            probed_paths += 1;
-                        },
-                        Err(e) => error!("probe path ({} -> {}): {:?}", local, peer, e),
-                    }
-                }
+                //     match conn.probe_path(local, peer) {
+                //         Ok((path_id, _)) => {
+                //             info!("probe path id={} ({} -> {})", path_id, local, peer);
+                //             probed_paths += 1;
+                //         },
+                //         Err(e) => error!("probe path ({} -> {}): {:?}", local, peer, e),
+                //     }
+                // }
 		
-		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
+		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.sockets);
 	    }
 
 	    trace!("Fell through");
@@ -334,73 +353,74 @@ impl<S: Socket> ConnectionManager<S> {
     // non blocking processing of socket events. Preferrably called if the socket
     // is known to be readable
     pub fn process_socket_events(&mut self, out: &mut [u8], buf: &mut [u8]) {
-        // Read incoming UDP packets from the socket and feed them to quiche,
-        // until there are no more packets to read.
-        'read: loop {
-            let (len, from) = match self.socket.try_recv(buf) {
-                Ok(v) => v,
-                Err(e) => {
-                    // There are no more UDP packets to read, so end the read
-                    // loop.
-                    if e.kind() == std::io::ErrorKind::WouldBlock {
-                        debug!("recv() would block");
-                        break 'read;
-                    }
+	for (loal_addr, socket) in self.sockets.iter_mut() {
+	    // Read incoming UDP packets from the socket and feed them to quiche,
+            // until there are no more packets to read.
+            'read: loop {
+		let (len, from) = match socket.try_recv(buf) {
+                    Ok(v) => v,
+                    Err(e) => {
+			// There are no more UDP packets to read, so end the read
+			// loop.
+			if e.kind() == std::io::ErrorKind::WouldBlock {
+                            debug!("recv() would block");
+                            break 'read;
+			}
 
-                    panic!("recv() failed: {:?}", e);
-                },
-            };
+			panic!("recv() failed: {:?}", e);
+                    },
+		};
 
-            debug!("got {} bytes", len);
+		debug!("got {} bytes", len);
 
-            let pkt_buf = &mut buf[..len];
+		let pkt_buf = &mut buf[..len];
 
-            // Parse the QUIC packet's header.
-            let hdr = match quiche::Header::from_slice(
-                pkt_buf,
-                quiche::MAX_CONN_ID_LEN,
-            ) {
-                Ok(v) => v,
-
-                Err(e) => {
-                    error!("Parsing packet header failed: {:?}", e);
-                    continue 'read;
-                },
-            };
-
-            let recv_info = quiche::RecvInfo {
-                to: self.local_addr,
-                from,
-            };
-
-            if hdr.ty == quiche::Type::Short
-                && !self.quic_peers.contains_key(hdr.dcid.as_ref())
-                && !self.h3_peers.contains_key(hdr.dcid.as_ref())
-            {
-                self.event_handler.on_unknown_cid_short_header(
-                    &hdr.dcid.into(),
-                    from,
+		// Parse the QUIC packet's header.
+		let hdr = match quiche::Header::from_slice(
                     pkt_buf,
-                );
-                continue 'read;
-            }
+                    quiche::MAX_CONN_ID_LEN,
+		) {
+                    Ok(v) => v,
 
-            debug!("got packet {:?}", hdr);
+                    Err(e) => {
+			error!("Parsing packet header failed: {:?}", e);
+			continue 'read;
+                    },
+		};
 
-            // TODO: add some indirection/handling for conn_ids
-            // I assume the next two steps are done to prevent attacks on the hash
-            // function Also: in the future, multiple conn id handling
-            // should be added
-            //
-            // NOTE: I think this is needed to create a scid from the dcid
-            // check quic
-            let created_conn_id =
-                if !self.quic_peers.contains_key(hdr.dcid.as_ref())
+		let recv_info = quiche::RecvInfo {
+                    to: local_addr,
+                    from,
+		};
+
+		if hdr.ty == quiche::Type::Short
+                    && !self.quic_peers.contains_key(hdr.dcid.as_ref())
+                    && !self.h3_peers.contains_key(hdr.dcid.as_ref())
+		{
+                    self.event_handler.on_unknown_cid_short_header(
+			&hdr.dcid.into(),
+			from,
+			pkt_buf,
+                    );
+                    continue 'read;
+		}
+
+		debug!("got packet {:?}", hdr);
+
+		// TODO: add some indirection/handling for conn_ids
+		// I assume the next two steps are done to prevent attacks on the hash
+		// function Also: in the future, multiple conn id handling
+		// should be added
+		//
+		// NOTE: I think this is needed to create a scid from the dcid
+		// check quic
+		let created_conn_id =
+                    if !self.quic_peers.contains_key(hdr.dcid.as_ref())
                     && !self.h3_peers.contains_key(hdr.dcid.as_ref())
                     && self.server.is_some()
                 {
                     info!("trying to create a new quic connection peer");
-                    match self.create_new_client_quic_peer(&hdr, from, out) {
+                    match self.create_new_client_quic_peer(&hdr, local_addr, from, out) {
                         Err(e) => {
                             if e.kind() == std::io::ErrorKind::WouldBlock {
                                 debug!("send() would block");
@@ -427,75 +447,76 @@ impl<S: Socket> ConnectionManager<S> {
                     None
                 };
 
-            let connection_id = match created_conn_id.as_ref() {
-                Some(cid) => cid.as_ref(),
-                None => hdr.dcid.as_ref(),
-            };
-            // NOTE: from here on this variable connect_id is used. hdr.dcid
-            // should no longer be used
+		let connection_id = match created_conn_id.as_ref() {
+                    Some(cid) => cid.as_ref(),
+                    None => hdr.dcid.as_ref(),
+		};
+		// NOTE: from here on this variable connect_id is used. hdr.dcid
+		// should no longer be used
 
-            // look in h3_peers first, because its the more used connection list
-            let quic_peer = match self.h3_peers.get_mut(connection_id) {
-                Some(h3_conn) => Some(&mut h3_conn.quic_conn),
-                None => self.quic_peers.get_mut(connection_id.as_ref()),
-            };
-            let quic_peer = match (quic_peer, self.server.is_some()) {
-                (Some(v), _)=> v,
-                (None, true) => panic!("Server implemtation should handle new incoming connection ids!"),
-                (None, false) => {
-                    warn!("Received packed from unexpected connection id. Ignoring.");
-                    continue 'read;
-                }
-            };
-
-            // Process potentially coalesced packets.
-            let read = match quic_peer.recv(pkt_buf, recv_info) {
-                Ok(v) => v,
-
-                Err(e) => {
-                    error!("{} recv failed: {:?}", quic_peer.trace_id(), e);
-                    continue 'read;
-                },
-            };
-
-            debug!("{} processed {} bytes", quic_peer.trace_id(), read);
-
-            if quic_peer.is_established() && self.server.is_none() {
-                self.socket
-                    .add_target_cid(quic_peer.destination_id().into());
-            }
-
-            // h3 handling
-            match self.h3_peers.get_mut(connection_id) {
-                Some(v) => v,
-                None => {
-                    let conn_id: ConnectionIdentifier =
-                        connection_id.to_vec().into();
-                    match Self::try_create_h3_conn(
-                        // get a fresh borrow of the quic peer
-                        self.quic_peers.get_mut(connection_id).unwrap(),
-                        &self.h3_config,
-                    ) {
-                        Some(v) => {
-                            info!("successfully created h3 connection!");
-                            let h3_conn = Http3Connection::new(
-                                self.quic_peers.remove(&conn_id).unwrap(),
-                                v,
-                                conn_id.clone(),
-                                from,
-                            );
-                            self.event_handler.on_h3_ready(&conn_id);
-                            self.h3_peers.insert(conn_id.clone(), h3_conn);
-                            self.h3_peers.get_mut(&conn_id).unwrap()
-                        },
-                        None => continue 'read,
+		// look in h3_peers first, because its the more used connection list
+		let quic_peer = match self.h3_peers.get_mut(connection_id) {
+                    Some(h3_conn) => Some(&mut h3_conn.quic_conn),
+                    None => self.quic_peers.get_mut(connection_id.as_ref()),
+		};
+		let quic_peer = match (quic_peer, self.server.is_some()) {
+                    (Some(v), _)=> v,
+                    (None, true) => panic!("Server implemtation should handle new incoming connection ids!"),
+                    (None, false) => {
+			warn!("Received packed from unexpected connection id. Ignoring.");
+			continue 'read;
                     }
-                },
-            };
-        }
-	for h3_peer in self.h3_peers.values_mut() {
-	    h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
-        }
+		};
+
+		// Process potentially coalesced packets.
+		let read = match quic_peer.recv(pkt_buf, recv_info) {
+                    Ok(v) => v,
+
+                    Err(e) => {
+			error!("{} recv failed: {:?}", quic_peer.trace_id(), e);
+			continue 'read;
+                    },
+		};
+
+		debug!("{} processed {} bytes", quic_peer.trace_id(), read);
+
+		if quic_peer.is_established() && self.server.is_none() {
+                    self.socket
+			.add_target_cid(quic_peer.destination_id().into());
+		}
+
+		// h3 handling
+		match self.h3_peers.get_mut(connection_id) {
+                    Some(v) => v,
+                    None => {
+			let conn_id: ConnectionIdentifier =
+                            connection_id.to_vec().into();
+			match Self::try_create_h3_conn(
+                            // get a fresh borrow of the quic peer
+                            self.quic_peers.get_mut(connection_id).unwrap(),
+                            &self.h3_config,
+			) {
+                            Some(v) => {
+				info!("successfully created h3 connection!");
+				let h3_conn = Http3Connection::new(
+                                    self.quic_peers.remove(&conn_id).unwrap(),
+                                    v,
+                                    conn_id.clone(),
+                                    from,
+				);
+				self.event_handler.on_h3_ready(&conn_id);
+				self.h3_peers.insert(conn_id.clone(), h3_conn);
+				self.h3_peers.get_mut(&conn_id).unwrap()
+                            },
+                            None => continue 'read,
+			}
+                    },
+		};
+            }
+	    for h3_peer in self.h3_peers.values_mut() {
+		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
+            }
+	}
     }
 
     // Try to create a HTTP Connection from the QUIC connection
@@ -553,7 +574,7 @@ impl<S: Socket> ConnectionManager<S> {
                 };
 
                 if Self::try_send_to(
-                    &mut self.socket,
+		    self.socket.get_mut(send_info.from).unwrap(),
                     &out[..write],
                     send_info.to,
                 )
@@ -562,7 +583,9 @@ impl<S: Socket> ConnectionManager<S> {
                     break;
                 }
 
-                debug!("{} written {} bytes", quic_conn.trace_id(), write);
+                debug!("{} written {} bytes from {} to {}", quic_conn.trace_id(), write,
+		       send_info.from,
+		       send_info.to);
             }
         }
     }
@@ -607,83 +630,6 @@ impl<S: Socket> ConnectionManager<S> {
         }
     }
 
-    fn handle_multipath_events(conn: &mut Connection) {
-        while let Some((pid, qe)) = conn.path_event_next() {
-            match qe {
-                quiche::PathEvent::New(local_addr, peer_addr) => {
-                    info!(
-                        "{} Seen new path ({}, {}) with ID {}",
-                        conn.trace_id(),
-                        local_addr,
-                        peer_addr,
-                        pid
-                    );
-
-                    // Directly probe the new path.
-                    conn
-                        .probe_path(local_addr, peer_addr)
-                        .map_err(|e| error!("cannot probe: {}", e))
-                        .ok();
-                },
-
-                quiche::PathEvent::Validated(local_addr, peer_addr) => {
-                    info!(
-                        "{} Path ({}, {}) with ID {} is now validated",
-                        conn.trace_id(),
-                        local_addr,
-                        peer_addr,
-                        pid
-                    );
-                    if conn.is_multipath_enabled() {
-                        conn
-                            .set_active(local_addr, peer_addr, true)
-                            .map_err(|e| error!("cannot set path active: {}", e))
-                            .ok();
-                    }
-                },
-
-                quiche::PathEvent::FailedValidation(local_addr, peer_addr) => {
-                    info!(
-                        "{} Path ({}, {}) with ID {} failed validation",
-                        conn.trace_id(),
-                        local_addr,
-                        peer_addr,
-                        pid
-                    );
-                },
-                quiche::PathEvent::Closed(local_addr, peer_addr, err, reason) => {
-                    info!(
-                        "{} Path ({}, {}) with ID {} is now closed and unusable; err = {} reason = {:?}",
-                        conn.trace_id(),
-                        local_addr,
-                        peer_addr,
-                        pid,
-                        err,
-                        reason,
-                    );
-                },
-
-                quiche::PathEvent::ReusedSourceConnectionId(cid_seq, old, new) => {
-                    info!("");
-                },
-
-                quiche::PathEvent::PeerMigrated(local_addr, peer_addr) => {
-                    info!("");
-                },
-
-                quiche::PathEvent::PeerPathStatus(addr, path_status) => {
-                    info!(
-                        "Peer asks status {:?} for {:?} on path ID {}",
-                        path_status, addr, pid
-                    );
-                    conn
-                        .set_path_status(addr.0, addr.1, path_status, false)
-                        .map_err(|e| error!("cannot follow status request: {}", e))
-                        .ok();
-                },
-            }
-        }
-    }
 
     /// Create a new client peer.
     /// returns:
@@ -692,7 +638,8 @@ impl<S: Socket> ConnectionManager<S> {
     /// connection is not established completly
     /// Ok(Some(client)) if the client was created successfully.
     fn create_new_client_quic_peer(
-        &mut self, hdr: &quiche::Header, from: std::net::SocketAddr,
+        &mut self, hdr: &quiche::Header, local_addr: std::net::SocketAddr,
+	from: std::net::SocketAddr,
         out: &mut [u8],
     ) -> std::io::Result<Option<ConnectionIdentifier>> {
         if hdr.ty != quiche::Type::Initial {
@@ -708,7 +655,7 @@ impl<S: Socket> ConnectionManager<S> {
 
             let out = &out[..len];
 
-            Self::try_send_to(&mut self.socket, out, from);
+            Self::try_send_to(self.sockets.get_mut(&local_addr).unwrap(), out, from);
             return Ok(None);
         }
 
@@ -724,7 +671,7 @@ impl<S: Socket> ConnectionManager<S> {
             // Token is always present in Initial packets.
             let token = hdr.token.as_ref().unwrap();
 
-            // Do stateless retry if the client didn't send a token.
+            // Do stateless retry if the  didn't send a token.
             if token.is_empty() {
                 let new_token = mint_token(hdr, &from);
                 warn!(
@@ -744,7 +691,7 @@ impl<S: Socket> ConnectionManager<S> {
 
                 let out = &out[..len];
 
-                Self::try_send_to(&mut self.socket, out, from);
+                Self::try_send_to(self.sockets.get_mut(&local_addr).unwrap(), out, from);
                 return Ok(None);
             }
 
@@ -900,6 +847,84 @@ impl Http3Connection {
                     error!("{} HTTP/3 error {:?}", self.quic_conn.trace_id(), e);
 
                     break;
+                },
+            }
+        }
+    }
+    
+    fn handle_multipath_events(&mut self,) {
+        while let Some((pid, qe)) = self.quic_conn.path_event_next() {
+            match qe {
+                quiche::PathEvent::New(local_addr, peer_addr) => {
+                    info!(
+                        "{} Seen new path ({}, {}) with ID {}",
+                        self.quic_conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid
+                    );
+
+                    // Directly probe the new path.
+                    self.quic_conn
+                        .probe_path(local_addr, peer_addr)
+                        .map_err(|e| error!("cannot probe: {}", e))
+                        .ok();
+                },
+
+                quiche::PathEvent::Validated(local_addr, peer_addr) => {
+                    info!(
+                        "{} Path ({}, {}) with ID {} is now validated",
+                        self.quic_conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid
+                    );
+                    if self.quic_conn.is_multipath_enabled() {
+                        self.quic_conn
+                            .set_active(local_addr, peer_addr, true)
+                            .map_err(|e| error!("cannot set path active: {}", e))
+                            .ok();
+                    }
+                },
+
+                quiche::PathEvent::FailedValidation(local_addr, peer_addr) => {
+                    info!(
+                        "{} Path ({}, {}) with ID {} failed validation",
+                        self.quic_conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid
+                    );
+                },
+                quiche::PathEvent::Closed(local_addr, peer_addr, err, reason) => {
+                    info!(
+                        "{} Path ({}, {}) with ID {} is now closed and unusable; err = {} reason = {:?}",
+                        self.quic_conn.trace_id(),
+                        local_addr,
+                        peer_addr,
+                        pid,
+                        err,
+                        reason,
+                    );
+                },
+
+                quiche::PathEvent::ReusedSourceConnectionId(cid_seq, old, new) => {
+                    info!("");
+                },
+
+                quiche::PathEvent::PeerMigrated(local_addr, peer_addr) => {
+                    info!("");
+                },
+
+                quiche::PathEvent::PeerPathStatus(addr, path_status) => {
+                    info!(
+                        "Peer asks status {:?} for {:?} on path ID {}",
+                        path_status, addr, pid
+                    );
+                    self.quic_conn
+                        .set_path_status(addr.0, addr.1, path_status, false)
+                        .map_err(|e| error!("cannot follow status request: {}", e))
+                        .ok();
                 },
             }
         }

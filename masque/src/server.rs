@@ -23,7 +23,7 @@ use crate::session::connect_udp;
 use crate::session::connect_udp::ConnectUdpServerSession;
 use crate::session::connect_ethernet::ConnectEthernetServerSession;
 use crate::session::ServerCapsuleSession;
-use crate::socket::Socket;
+use crate::socket::{Sockets, Socket};
 use crate::tasks::CommonTask;
 use crate::tasks::ReadynessCheckableUnboundedReceiver;
 use crate::tasks::ServerTask;
@@ -115,7 +115,7 @@ pub struct ServerHandler {
 impl Http3EventHandler for ServerHandler {
     fn handle_http3_event(
         &mut self, peer: &mut Http3Connection, stream_id: &u64,
-        http3_event: quiche::h3::Event, _server_socket: &mut dyn Socket,
+        http3_event: quiche::h3::Event, _server_sockets: &mut Sockets,
     ) {
         let context = match self.peer_contexts.get_mut(&peer.conn_id) {
             Some(context) => context,
@@ -178,7 +178,7 @@ impl Http3EventHandler for ServerHandler {
 
     fn handle_tasks(
         &mut self, peers: &mut HashMap<ConnectionIdentifier, Http3Connection>,
-        server_socket: &mut dyn Socket,
+        server_sockets: &mut Sockets,
     ) {
         while let Some((stream_id, dgram)) = self.udp_forwarder.try_recv_dgram() {
             let stream_id = stream_id.clone();
@@ -195,7 +195,7 @@ impl Http3EventHandler for ServerHandler {
                         self,
                         peers.get_mut(stream_id.get_conn_id()).unwrap()
                     ),
-                    server_socket,
+                    server_sockets,
                 ) {
                 Ok(()) => (),
                 Err(e) => {
@@ -204,7 +204,7 @@ impl Http3EventHandler for ServerHandler {
             }
         }
         while let Some(task) = self.tasks.try_recv() {
-            self.perform_task(task, peers, server_socket);
+            self.perform_task(task, peers, server_sockets);
         }
     }
 
@@ -231,7 +231,7 @@ impl Http3EventHandler for ServerHandler {
         }
     }
 
-    fn on_close(&mut self, peer: &mut Http3Connection, _: &mut dyn Socket) {
+    fn on_close(&mut self, peer: &mut Http3Connection, _: &mut Sockets) {
         let conn_id = &peer.conn_id;
         let peer_context = self.peer_contexts.remove(conn_id);
         if let Some(peer_context) = peer_context {
@@ -275,7 +275,7 @@ impl ServerHandler {
         peers: &mut HashMap<ConnectionIdentifier, Http3Connection>,
         // technically, socket is not needed for any of this. But I need it as
         // part of the function signature
-        socket: &mut dyn Socket,
+        sockets: &mut Sockets,
     ) {
         match task {
             ServerTask::CommonTask(CommonTask::Close {
@@ -307,7 +307,7 @@ impl ServerHandler {
                             self,
                             peers.get_mut(stream_id.get_conn_id()).unwrap(),
                         ),
-                        socket,
+                        sockets,
                     );
                 response_sender.send(res).ok();
             },

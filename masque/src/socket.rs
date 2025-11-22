@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::io::ErrorKind;
 use std::io::Result;
@@ -13,6 +13,10 @@ use crate::tasks::ReadynessCheckableUnboundedReceiver;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
+
+
+/// Describes a set of sockets used within one connection for multipath
+pub type Sockets = HashMap<SocketAddr, dyn Socket>;
 
 #[async_trait]
 pub trait Socket {

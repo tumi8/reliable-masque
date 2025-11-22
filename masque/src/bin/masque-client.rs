@@ -4,14 +4,23 @@ extern crate log;
 use clap::Parser;
 use masque::args::ClientArgs;
 use masque::args::ClientCommand;
+
 use masque::connection::ClientConnectionManager;
+
 use masque::identifier::ConnectionIdentifier;
+
 use masque::session::connect_udp;
+
 use masque::socket::LayeredSocket;
 use masque::socket::Socket;
+use masque::socket::Sockets;
 use masque::socket::SocketType;
+
 use masque::tasks::ClientTaskSender;
 use masque::tasks::GetRequestDataWriter;
+
+use masque::client::ClientHandler;
+
 use std::io::Write;
 use std::net::SocketAddr;
 use std::net::ToSocketAddrs;
@@ -19,6 +28,7 @@ use tokio::io::AsyncBufReadExt;
 use tokio::io::BufReader;
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
+
 use url::Url;
 
 #[cfg(feature = "dhat-heap")]
@@ -71,12 +81,21 @@ async fn create_layered_socket(
     layered_socket
 }
 
-async fn connect_h3<S: Socket + Send + 'static>(
-    socket: S, multipath_sockets: Vec<tokio::net::UdpSocket>, peer_addr: SocketAddr, config: &ClientArgs,
+async fn connect_h3(
+    sockets: Sockets, peer_addr: SocketAddr, config: &ClientArgs,
     use_capsules: bool
 ) -> (ConnectionIdentifier, ClientTaskSender, JoinHandle<()>) {
     info!("Connecting to {}", peer_addr);
-    let (context, mut task_sender) = ClientConnectionManager::new(socket, config, multipath_sockets, use_capsules);
+    let (event_handler, task_sender) = ClientHandler::new(config, use_capsules);
+    let context = ConnectionManager::new(
+        sockets,
+        Box::new(config.clone()),
+        config.common_args.pacing,
+        None,
+        Box::new(event_handler),
+        multipath_sockets,);
+    
+    // let (context, mut task_sender) = ClientConnectionManager::new(socket, config, multipath_sockets, use_capsules);
     let main_loop = tokio::spawn(context.main_loop());
     let conn_id = task_sender.connect(peer_addr, None).await.unwrap();
     task_sender.h3_ready(conn_id.clone()).await.unwrap();

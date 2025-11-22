@@ -16,7 +16,7 @@ use crate::session::connect_ip::ConnectIpClientSession;
 use crate::session::connect_ethernet::ConnectEthernetClientSession;
 use crate::session::connect_udp;
 use crate::session::ClientCapsuleSession;
-use crate::socket::Socket;
+use crate::socket::{Sockets, Socket};
 use crate::tasks::ClientTask;
 use crate::tasks::ClientTaskSender;
 use crate::tasks::CommonTask;
@@ -33,19 +33,19 @@ pub struct SharedContext<'a> {
     pub quic_aware_mappings: &'a mut QuicAwareClientMappings,
     pub sender_copy: &'a UnboundedSender<ClientTask>,
     pub peer: &'a mut Http3Connection,
-    pub socket: &'a mut dyn Socket,
+    pub sockets: &'a mut Sockets,
 }
 
 /// Creates a new shared context for the given peer and socket.
 /// Can not be a function, as that function would need to take a mutable
 /// reference to self, which conflicts with borrowing rules.
 macro_rules! shared_context {
-    ($self:expr, $peer:expr, $socket:expr $(, )?) => {
+    ($self:expr, $peer:expr, $sockets:expr $(, )?) => {
         SharedContext {
             quic_aware_mappings: &mut $self.quic_aware_mappings,
             sender_copy: &$self.sender_copy,
             peer: $peer,
-            socket: $socket,
+            sockets: $sockets,
         }
     };
 }
@@ -207,7 +207,7 @@ pub struct ClientHandler {
 impl Http3EventHandler for ClientHandler {
     fn handle_http3_event(
         &mut self, peer: &mut Http3Connection, stream_id: &u64,
-        http3_event: quiche::h3::Event, socket: &mut dyn Socket,
+        http3_event: quiche::h3::Event, sockets: &mut Sockets,
     ) {
         #[allow(unused_mut)]
         let mut context = self.peer_contexts.get_mut(&peer.conn_id);
@@ -223,7 +223,7 @@ impl Http3EventHandler for ClientHandler {
                         stream_id,
                         list,
                         more_frames,
-                        shared_context!(self, peer, socket),
+                        shared_context!(self, peer, sockets),
                     );
                 } else {
                     error!(
@@ -246,7 +246,7 @@ impl Http3EventHandler for ClientHandler {
                 };
                 context.on_stream_data(
                     stream_id,
-                    shared_context!(self, peer, socket),
+                    shared_context!(self, peer, sockets),
                 );
             },
 
@@ -256,7 +256,7 @@ impl Http3EventHandler for ClientHandler {
                     context.on_close(
                         stream_id,
                         true,
-                        shared_context!(self, peer, socket),
+                        shared_context!(self, peer, sockets),
                     );
                 } else {
                     error!(
@@ -274,7 +274,7 @@ impl Http3EventHandler for ClientHandler {
                     context.on_close(
                         stream_id,
                         false,
-                        shared_context!(self, peer, socket),
+                        shared_context!(self, peer, sockets),
                     );
                 } else {
                     error!(
@@ -336,21 +336,21 @@ impl Http3EventHandler for ClientHandler {
 
     fn handle_tasks(
         &mut self, peers: &mut HashMap<ConnectionIdentifier, Http3Connection>,
-        socket: &mut dyn Socket,
+        sockets: &mut Sockets,
     ) {
         while let Some(task) = self.tasks.try_recv() {
-            self.perform_task(task, peers, socket);
+            self.perform_task(task, peers, sockets);
         }
     }
 
-    fn on_close(&mut self, peer: &mut Http3Connection, socket: &mut dyn Socket) {
+    fn on_close(&mut self, peer: &mut Http3Connection, sockets: &mut Sockets) {
         let conn_id = &peer.conn_id;
         self.h3_ready.remove(conn_id);
         self.h3_waiting.remove(conn_id);
         let peer_context = self.peer_contexts.remove(conn_id);
         if let Some(peer_context) = peer_context {
             for (_, session) in peer_context.capsule_sessions {
-                session.on_close(false, shared_context!(self, peer, socket));
+                session.on_close(false, shared_context!(self, peer, sockets));
             }
         }
     }
@@ -425,7 +425,7 @@ impl ClientHandler {
     fn perform_task(
         &mut self, task: ClientTask,
         peers: &mut HashMap<ConnectionIdentifier, Http3Connection>,
-        socket: &mut dyn Socket,
+        sockets: &mut Sockets,
     ) {
         match task {
             ClientTask::CommonTask(CommonTask::Close {
@@ -454,7 +454,7 @@ impl ClientHandler {
                         .unwrap()
                         .on_send_datagram(
                             payload,
-                            shared_context!(self, peer, socket),
+                            shared_context!(self, peer, sockets),
                         );
                     response_sender.send(res).ok();
                 } else {
@@ -550,7 +550,7 @@ impl ClientHandler {
                         response_sender,
                         path,
                         quic_aware_info,
-                        shared_context!(self, peer, socket),
+                        shared_context!(self, peer, sockets),
                     )
                     .unwrap();
                 peer_context.capsule_sessions.insert(
@@ -575,7 +575,7 @@ impl ClientHandler {
                     response_sender,
                     path,
                     preferred_address,
-                    shared_context!(self, peer, socket),
+                    shared_context!(self, peer, sockets),
                     self.mtu,
 		    self.use_capsules,
                 )
@@ -600,7 +600,7 @@ impl ClientHandler {
                 let connect_ethernet_session = ConnectEthernetClientSession::new(
                     response_sender,
                     path,
-                    shared_context!(self, peer, socket),
+                    shared_context!(self, peer, sockets),
                     self.mtu,
 		    self.use_capsules,
                 )
@@ -624,7 +624,7 @@ impl ClientHandler {
                         shared_context!(
                             self,
                             peers.get_mut(stream_id.get_conn_id()).unwrap(),
-                            socket,
+                            sockets,
                         ),
                     );
             },
