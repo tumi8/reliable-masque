@@ -69,9 +69,9 @@ pub struct ServerFields {
     no_retry: bool,
 }
 
-pub struct ClientFields {
-    initial_socket_addr: SocketAddr,
-}
+// pub struct ClientFields {
+//     initial_socket_addr: SocketAddr,
+// }
 
 impl From<args::ServerArgs> for ServerFields {
     fn from(args: args::ServerArgs) -> Self {
@@ -112,7 +112,7 @@ impl ConnectionManager {
     pub fn new(
         sockets: Sockets, config: Box<dyn HttpQuicConfigProvider>, pacing: bool,
         server: Option<ServerFields>,
-	client: Option<ClientFields>,
+	// client: Option<ClientFields>,
 	event_handler: Box<dyn Http3EventHandler>,
     ) -> Self {
         let mut quic_config = config.get_quic_config();
@@ -149,7 +149,7 @@ impl ConnectionManager {
 
         ConnectionManager {
             server,
-	    client,
+	    // client,
             sockets,
 
             quic_config,
@@ -247,6 +247,7 @@ impl ConnectionManager {
                     if self.server.is_none() {
                         let conn_tasks = self.event_handler.get_connection_tasks();
                         for (peer_addr, domain, sender) in conn_tasks {
+			    let local_addr = self.sockets.iter().find(|&(_addr, socket)| socket.is_initial()).expect("At least one must be initial");
                             let conn_id = self.connect_to_server(peer_addr,
 								 domain,
 								 self.client.unwrap().initial_socket_addr);
@@ -1042,30 +1043,30 @@ impl Http3Connection {
     }
 }
 
-pub struct ClientConnectionManager<S: Socket>(ConnectionManager<S>);
+// pub struct ClientConnectionManager<S: Socket>(ConnectionManager<S>);
 
-impl<S: Socket> ClientConnectionManager<S> {
-    pub fn new(
-        socket: S, config: &args::ClientArgs,
-        multipath_sockets: Vec<tokio::net::UdpSocket>,
-	use_capsules: bool
-    ) -> (Self, ClientTaskSender) {
-        let (event_handler, task_sender) = ClientHandler::new(config, use_capsules);
-        let base = ConnectionManager::new(
-            socket,
-            Box::new(config.clone()),
-            config.common_args.pacing,
-            None,
-            Box::new(event_handler),
-            multipath_sockets,
-        );
-        (Self(base), task_sender)
-    }
+// impl<S: Socket> ClientConnectionManager<S> {
+//     pub fn new(
+//         socket: S, config: &args::ClientArgs,
+//         multipath_sockets: Vec<tokio::net::UdpSocket>,
+// 	use_capsules: bool
+//     ) -> (Self, ClientTaskSender) {
+//         let (event_handler, task_sender) = ClientHandler::new(config, use_capsules);
+//         let base = ConnectionManager::new(
+//             socket,
+//             Box::new(config.clone()),
+//             config.common_args.pacing,
+//             None,
+//             Box::new(event_handler),
+//             multipath_sockets,
+//         );
+//         (Self(base), task_sender)
+//     }
 
-    pub async fn main_loop(self) {
-        self.0.main_loop().await;
-    }
-}
+//     pub async fn main_loop(self) {
+//         self.0.main_loop().await;
+//     }
+// }
 
 /// Generate a stateless retry token.
 ///

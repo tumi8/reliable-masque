@@ -106,7 +106,7 @@ pub struct ClientArgs {
     #[arg(short, long, default_value = "disabled")]
     pub quic_aware_proxying: QuicAwareModeArg,
 
-    #[arg(short, long)]
+    #[arg(short, long, required = true, num_args = 1..)]
     /// Specify addresses to be used instead of the unspecified address.
     /// Non-routable addresses will lead to connectivity issues.
     pub addresses: Vec<SocketAddr>,

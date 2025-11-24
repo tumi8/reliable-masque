@@ -15,6 +15,7 @@ use masque::socket::LayeredSocket;
 use masque::socket::Socket;
 use masque::socket::Sockets;
 use masque::socket::SocketType;
+use masque::socket::BaseSocket;
 
 use masque::tasks::ClientTaskSender;
 use masque::tasks::GetRequestDataWriter;
@@ -39,28 +40,18 @@ fn address_types_match(addr1: SocketAddr, addr2: SocketAddr) -> bool {
     (addr1.is_ipv4() && addr2.is_ipv4()) || (addr1.is_ipv6() && addr2.is_ipv6())
 }
 
-
-async fn create_socket(local: Option<SocketAddr>, peer_addr: SocketAddr) -> tokio::net::UdpSocket {
+async fn create_socket(local: SocketAddr, peer_addr: SocketAddr, is_initial: bool,) -> BaseSocket {
     // Bind to INADDR_ANY or IN6ADDR_ANY depending on the IP family of the
     // server address. This is needed on macOS and BSD variants that don't
     // support binding to IN6ADDR_ANY for both v4 and v6.
-    let bind_addr = match local {
-        Some(addr) => {
-            if address_types_match(addr, peer_addr) {
+    let bind_addr = if address_types_match(local, peer_addr) {
                 addr
             } else {
                 panic!("address types not matching")
-            }
-        }
-        None => {
-            match peer_addr {
-                std::net::SocketAddr::V4(_) => "0.0.0.0:0".parse::<SocketAddr>().unwrap(),
-                std::net::SocketAddr::V6(_) => "[::]:0".parse::<SocketAddr>().unwrap(),
-            }
-        },
-    };
-
-    tokio::net::UdpSocket::bind(bind_addr).await.unwrap()
+            };
+    BaseSocket { initial: is_initial,
+		 socket: tokio::net::UdpSocket::bind(bind_addr).await.unwrap(),
+    }
 }
 
 async fn create_layered_socket(
@@ -82,8 +73,10 @@ async fn create_layered_socket(
 }
 
 async fn connect_h3(
-    sockets: Sockets, peer_addr: SocketAddr, config: &ClientArgs,
-    use_capsules: bool
+    sockets: Sockets,
+    peer_addr: SocketAddr,
+    config: &ClientArgs,
+    use_capsules: bool,
 ) -> (ConnectionIdentifier, ClientTaskSender, JoinHandle<()>) {
     info!("Connecting to {}", peer_addr);
     let (event_handler, task_sender) = ClientHandler::new(config, use_capsules);
@@ -92,8 +85,9 @@ async fn connect_h3(
         Box::new(config.clone()),
         config.common_args.pacing,
         None,
+	// Some(ClientFields { initial_socket_addr }),
         Box::new(event_handler),
-        multipath_sockets,);
+    );
     
     // let (context, mut task_sender) = ClientConnectionManager::new(socket, config, multipath_sockets, use_capsules);
     let main_loop = tokio::spawn(context.main_loop());
@@ -103,21 +97,22 @@ async fn connect_h3(
 }
 
 async fn build_proxy_chain(
-    base_socket: UdpSocket, mut multipath_sockets: Vec<tokio::net::UdpSocket>, hops: Vec<Url>, args: &ClientArgs,
+    base_sockets: Sockets, hops: Vec<Url>, args: &ClientArgs,
     use_capsules: bool,
 ) -> Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)> {
     let mut hop_contexts = Vec::new();
 
-    // first socket is an UDP socket
-    let mut layered_socket = SocketType::Udp(base_socket);
-
+    // // first socket is an UDP socket
+    // let mut layered_socket = SocketType::Udp(base_sockets);
+    let mut layered_sockets = base_sockets;
     let mut hop_iter = hops.iter().peekable();
     while let Some(hop) = hop_iter.next() {
 	let peer_addr = first_socket_addr(hop);
-	let (conn_id, mut sender, join_handle) = match layered_socket {
-	    SocketType::Udp(s) => connect_h3(s, multipath_sockets, peer_addr, args, use_capsules).await,
-	    SocketType::Layered(s) => connect_h3(s, multipath_sockets, peer_addr, args, use_capsules).await,
-	};
+	let (conn_id, mut sender, join_handle) = connect_h3(layered_sockets, peer_addr, args, use_capsules).await;
+	// let (conn_id, mut sender, join_handle) = match layered_socket {
+	//     SocketType::Udp(s) => connect_h3(s, peer_addr, initial_socket_addr, args, use_capsules).await,
+	//     SocketType::Layered(s) => connect_h3(s, peer_addr, initial_socket_addr, args, use_capsules).await,
+	// };
 	if let Some(next_hop) = hop_iter.peek() {
 	    let next_layered_socket = create_layered_socket(
 		first_socket_addr(next_hop),
@@ -125,8 +120,7 @@ async fn build_proxy_chain(
 		conn_id.clone(),
 		args.get_quic_aware_info(),
 	    ).await;
-	    multipath_sockets = Vec::new();
-	    layered_socket = SocketType::Layered(next_layered_socket);
+	    layered_sockets = SocketType::Layered(next_layered_socket);
 	    hop_contexts.push((conn_id, sender, join_handle));
 	} else {
 	    hop_contexts.push((conn_id, sender, join_handle));
@@ -181,27 +175,30 @@ async fn actual_main() {
     let args = ClientArgs::parse();
     dbg!(&args);
     let mut hops = args.proxies.clone();
+    let base_hop = hops.first().map(first_socket_addr).unwrap();
+    
     if let ClientCommand::Http3Get { url } = &args.command {
         hops.push(url.clone());
     }
 
-    let base_hop = hops.first().map(first_socket_addr).unwrap();
-    let base_socket = match args.addresses.is_empty() {
-        true => create_socket(None, base_hop).await,
-        false => {
-            let addr = args.addresses.get(0).unwrap();
-            create_socket(Some(*addr), base_hop).await
-        }
-    };
-
-    let mut multipath_sockets: Vec<tokio::net::UdpSocket> = Vec::new();
-    for address in args.addresses.iter().skip(1) { // skip the base socket
-        let socket = create_socket(Some(*address), base_hop).await;
-        multipath_sockets.push(socket);
-	trace!("Created multipath socket {}", address);
+    let base_sockets = Sockets::new();
+    let initial_socket_addr = args.addresses.first().expect("At least one address must be provided");
+    
+    for (i, address) in args.addresses.iter().enumerate() {
+	let is_initial = if i == 0 { true } else { false };
+	sockets.insert(address,
+		       create_socket(*address, base_hop, is_initial).await);
     }
 
-    let mut hop_contexts = build_proxy_chain(base_socket, multipath_sockets, hops, &args, args.common_args.capsules).await;
+    // let base_socket = match args.addresses.is_empty() {
+    //     true => create_socket(None, base_hop).await,
+    //     false => {
+    //         let addr = args.addresses.get(0).unwrap();
+    //         create_socket(Some(*addr), base_hop).await
+    //     }
+    // };
+
+    let mut hop_contexts = build_proxy_chain(base_sockets, hops, &args, args.common_args.capsules).await;
     let (conn_id, task_sender, _) = hop_contexts.last_mut().unwrap();
 
     match &args.command {

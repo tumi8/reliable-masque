@@ -31,10 +31,14 @@ pub trait Socket {
     fn add_client_cid(&mut self, _: ConnectionIdentifier) {}
     /// Only used for layered socket at client
     fn add_target_cid(&mut self, _: ConnectionIdentifier) {}
+
+    fn is_initial(&self) -> bool;
+
+    pub async fn wait_initialization(&mut self);
 }
 
 pub enum SocketType {
-    Udp(UdpSocket),
+    Base(BaseSocket),
     Layered(LayeredSocket),
 }
 
@@ -47,18 +51,23 @@ impl SocketType {
     }
 }
 
+pub struct BaseSocket{
+    pub initial: bool,
+    pub socket: UdpSocket,
+}
+
 #[async_trait]
-impl Socket for UdpSocket {
+impl Socket for BaseSocket {
     fn try_recv(&mut self, buf: &mut [u8]) -> Result<(usize, SocketAddr)> {
-        self.try_recv_from(buf)
+        self.socket.try_recv_from(buf)
     }
 
     fn try_send(&mut self, buf: &[u8], addr: SocketAddr) -> Result<usize> {
-        self.try_send_to(buf, addr)
+        self.socket.try_send_to(buf, addr)
     }
 
     fn pacing(&self) -> bool {
-        match set_txtime_sockopt(self) {
+        match set_txtime_sockopt(&self.socket) {
             Ok(_) => {
                 debug!("successfully set SO_TXTIME socket option");
                 true
@@ -71,11 +80,18 @@ impl Socket for UdpSocket {
     }
 
     fn local_addr(&self) -> Option<SocketAddr> {
-        self.local_addr().ok()
+        self.socket.local_addr().ok()
     }
 
     async fn readable(&mut self) -> Result<()> {
-        UdpSocket::readable(self).await
+        UdpSocket::readable(&mut self.socket).await
+    }
+
+    fn is_initial(&self) -> bool {
+	self.is_initial
+    }
+
+    async fn wait_initialization(&mut self) {
     }
 }
 
@@ -92,6 +108,7 @@ pub struct LayeredSocket {
     target_addr: Option<SocketAddr>,
 
     initialization_waiting: Option<oneshot::Receiver<()>>,
+    is_initial: bool,
 }
 
 impl LayeredSocket {
@@ -100,6 +117,7 @@ impl LayeredSocket {
         receiver_channel: ReadynessCheckableUnboundedReceiver<Vec<u8>>,
         stream_id: StreamIdentifier, quic_aware_proxying: bool,
         initialization_waiting: oneshot::Receiver<()>,
+	is_initial: bool
     ) -> Self {
         let initialization_waiting = Some(initialization_waiting);
         Self {
@@ -113,6 +131,7 @@ impl LayeredSocket {
             target_addr: None,
 
             initialization_waiting,
+	    is_initial,
         }
     }
 
@@ -195,14 +214,16 @@ impl Socket for LayeredSocket {
             })
             .ok();
     }
-}
+    
+    fn is_initial(&self) -> bool {
+	self.is_initial
+    }
 
-impl LayeredSocket {
     // TODO: this allows waiting for a finished Connect-UDP setup.
     // Future versions should / could support a connection setup,
     // which allows sending datagrams before the Connect-UDP setup is finished,
     // conforming to the RFC 9298
-    pub async fn wait_initialization(&mut self) {
+    async fn wait_initialization(&mut self) {
         if let Some(initialization_waiting) = self.initialization_waiting.take() {
             initialization_waiting.await.ok();
         }
