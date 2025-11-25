@@ -11,7 +11,7 @@ use crate::connection::Http3Connection;
 use crate::header::has_capsule_protocol;
 use crate::header::is_positive_response;
 use crate::server;
-use crate::socket::Socket;
+use crate::socket::Sockets;
 use crate::tasks::DatagramPayload;
 
 #[derive(Debug)]
@@ -145,7 +145,7 @@ pub trait ServerCapsuleSession: Send + Debug {
     ) -> SessionResult<()>;
     fn on_send_datagram(
         &mut self, dgram: DatagramPayload, context: server::SharedContext,
-        socket: &mut dyn Socket,
+        sockets: &mut Sockets,
     ) -> SessionResult<()>;
     fn on_close(self: Box<Self>, graceful: bool, context: server::SharedContext);
     fn on_capsule(

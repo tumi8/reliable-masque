@@ -23,7 +23,7 @@ use crate::server;
 use crate::session::check_capsule_stream_response_headers;
 use crate::session::SessionError;
 use crate::socket::LayeredSocket;
-use crate::socket::Socket;
+use crate::socket::Sockets;
 use crate::tasks::ClientStreamTask;
 use crate::tasks::DatagramPayload;
 use crate::tasks::QuicAwareInfo;
@@ -136,6 +136,7 @@ impl ConnectUdpClientSession {
                 StreamIdentifier::new(context.peer.conn_id.clone(), stream_id),
                 mode.into(),
                 initialization_receiver,
+		true,
             ))
             .ok();
 
@@ -245,7 +246,7 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
             dgram.as_mut(),
             self.stream_id.clone(),
             context.quic_aware_mappings.base(),
-            context.socket,
+            context.sockets,
             context.peer,
         ) {
             return Ok(());
@@ -271,7 +272,7 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
     }
 
     fn on_capsule(
-        &mut self, capsule: Capsule, context: &mut client::SharedContext,
+        &mut self, capsule: Capsule, _context: &mut client::SharedContext,
     ) -> super::SessionResult<()> {
         if matches!(
             self.quic_aware_proxying,
@@ -284,65 +285,65 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
         }
 
         match capsule {
-            Capsule::ConnId(
-                conn_id_capsule @ ConnectionIdCapsule {
-                    id_type: ConnectionIdCapsuleType::AckClientCID,
-                    ..
-                },
-            ) => {
-                context.quic_aware_mappings.ack_client(
-                    self.stream_id.clone(),
-                    conn_id_capsule,
-                    self.quic_aware_proxying.as_keys_option(),
-                );
-            },
-            Capsule::VirtualConnId(
-                virt_conn_id_capsule @ VirtualConnectionIdCapsule {
-                    id_type: ConnectionIdCapsuleType::AckTargetCID,
-                    ..
-                },
-            ) => {
-                // inform underlying connect/socket to add a new mapping
-                context.socket.add_target_cid(
-                    virt_conn_id_capsule.virtual_connection_id.clone().into(),
-                );
-                context.quic_aware_mappings.ack_target(
-                    self.stream_id.clone(),
-                    virt_conn_id_capsule,
-                    self.quic_aware_proxying.as_keys_option(),
-                );
-            },
+            // Capsule::ConnId(
+            //     conn_id_capsule @ ConnectionIdCapsule {
+            //         id_type: ConnectionIdCapsuleType::AckClientCID,
+            //         ..
+            //     },
+            // ) => {
+            //     context.quic_aware_mappings.ack_client(
+            //         self.stream_id.clone(),
+            //         conn_id_capsule,
+            //         self.quic_aware_proxying.as_keys_option(),
+            //     );
+            // },
+            // Capsule::VirtualConnId(
+            //     virt_conn_id_capsule @ VirtualConnectionIdCapsule {
+            //         id_type: ConnectionIdCapsuleType::AckTargetCID,
+            //         ..
+            //     },
+            // ) => {
+            //     // inform underlying connect/socket to add a new mapping
+            //     context.socket.add_target_cid(
+            //         virt_conn_id_capsule.virtual_connection_id.clone().into(),
+            //     );
+            //     context.quic_aware_mappings.ack_target(
+            //         self.stream_id.clone(),
+            //         virt_conn_id_capsule,
+            //         self.quic_aware_proxying.as_keys_option(),
+            //     );
+            // },
 
-            Capsule::KeyAgreementResponse {
-                ref key_agreement_material,
-            } => {
-                let mut quic_aware_proxying_state =
-                    QuicAwareProxyingState::Disabled;
-                std::mem::swap(
-                    &mut self.quic_aware_proxying,
-                    &mut quic_aware_proxying_state,
-                );
-                self.quic_aware_proxying = match quic_aware_proxying_state {
-                    QuicAwareProxyingState::LayeredAgreementPending(
-                        key_agreement,
-                    ) => {
-                        let keys = key_agreement
-                            .agree(key_agreement_material)
-                            .map_err(|e| SessionError::ProtocolError {
-                                description: format!(
-                                    "Failed to agree on keys: {:?}",
-                                    e
-                                ),
-                            })?;
-                        info!("Layered quic-aware proxying keys successfully negotiated!");
-                        QuicAwareProxyingState::LayeredActive(Arc::new(keys))
-                    },
-                    _ => {
-                        warn!("Recieved unexpected capsule: {:?}", capsule);
-                        quic_aware_proxying_state
-                    },
-                };
-            },
+            // Capsule::KeyAgreementResponse {
+            //     ref key_agreement_material,
+            // } => {
+            //     let mut quic_aware_proxying_state =
+            //         QuicAwareProxyingState::Disabled;
+            //     std::mem::swap(
+            //         &mut self.quic_aware_proxying,
+            //         &mut quic_aware_proxying_state,
+            //     );
+            //     self.quic_aware_proxying = match quic_aware_proxying_state {
+            //         QuicAwareProxyingState::LayeredAgreementPending(
+            //             key_agreement,
+            //         ) => {
+            //             let keys = key_agreement
+            //                 .agree(key_agreement_material)
+            //                 .map_err(|e| SessionError::ProtocolError {
+            //                     description: format!(
+            //                         "Failed to agree on keys: {:?}",
+            //                         e
+            //                     ),
+            //                 })?;
+            //             info!("Layered quic-aware proxying keys successfully negotiated!");
+            //             QuicAwareProxyingState::LayeredActive(Arc::new(keys))
+            //         },
+            //         _ => {
+            //             warn!("Recieved unexpected capsule: {:?}", capsule);
+            //             quic_aware_proxying_state
+            //         },
+            //     };
+            // },
             _ => {
                 warn!("Recieved unexpected capsule: {:?}", capsule);
             },
@@ -364,7 +365,7 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
                     "Registering client CID {:?} with virtual CID {:?}",
                     registered_conn_id, virtual_conn_id,
                 );
-                // inform underlying connect/socket to add a new mapping
+                inform underlying connect/socket to add a new mapping
                 context.socket.add_client_cid(virtual_conn_id.clone());
                 match self.capsule_stream.send_capsule(
                     context.peer,
@@ -407,7 +408,7 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
                     .quic_aware_mappings
                     .register_target_cid(registered_conn_id, response_sender);
             },
-            // _ => error!("Received unexpected task: {:?}", task),
+            _ => error!("Received unexpected task: {:?}", task),
         }
     }
 }
@@ -438,7 +439,7 @@ impl ConnectUdpServerSession {
 /// quic_packet does not contain context
 fn send_with_virtual_conn_id(
     quic_packet: &mut [u8], stream_id: StreamIdentifier,
-    quic_aware_mapping: &QuicAwareConnIDMappings, socket: &mut dyn Socket,
+    quic_aware_mapping: &QuicAwareConnIDMappings, sockets: &mut Sockets,
     peer: &Http3Connection,
 ) -> bool {
     if quic_packet.len() < 1 + MAX_CONN_ID_LEN || is_long(quic_packet[0]) {
@@ -455,21 +456,25 @@ fn send_with_virtual_conn_id(
             );
             layered_encryption::encrypt_packet(key, quic_packet, MAX_CONN_ID_LEN);
         }
+	let (_addr, socket) =  sockets.iter()
+	    .find(|&(_addr, socket)| socket.is_initial())
+	    .expect("At least on must be initial");
+
         match socket.try_send(quic_packet, peer.peer_addr) {
-            Ok(_) => {
-                let original_cid = &quic_packet[1..MAX_CONN_ID_LEN + 1];
-                debug!(
-                    "forwarded QUIC aware proxying packet to {}, replacing ocid: {:?} ncid: {:?}",
-                    peer.peer_addr, original_cid, &virtual_conn_id
-                );
-            },
-            Err(e) => {
-                error!(
-                    "failed to forward QUIC aware proxying packet to {}: {}",
-                    peer.peer_addr, e
-                );
-            },
-        }
+		Ok(_) => {
+                    let original_cid = &quic_packet[1..MAX_CONN_ID_LEN + 1];
+                    debug!(
+			"forwarded QUIC aware proxying packet to {}, replacing ocid: {:?} ncid: {:?}",
+			peer.peer_addr, original_cid, &virtual_conn_id
+                    );
+		},
+		Err(e) => {
+                    error!(
+			"failed to forward QUIC aware proxying packet to {}: {}",
+			peer.peer_addr, e
+                    );
+		},
+            }
         return true;
     }
     false
@@ -500,7 +505,7 @@ impl ServerCapsuleSession for ConnectUdpServerSession {
 
     fn on_send_datagram(
         &mut self, mut dgram: DatagramPayload, context: server::SharedContext,
-        socket: &mut dyn Socket,
+        sockets: &mut Sockets,
     ) -> SessionResult<()> {
         let stream_id =
             StreamIdentifier::new(context.peer.conn_id.clone(), self.stream_id);
@@ -508,7 +513,7 @@ impl ServerCapsuleSession for ConnectUdpServerSession {
             dgram.as_mut(),
             stream_id.clone(),
             context.quic_aware_mappings,
-            socket,
+            sockets,
             context.peer,
         ) {
             return Ok(());

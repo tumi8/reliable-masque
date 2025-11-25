@@ -11,7 +11,7 @@ use crate::header::RequestPseudoHeaders;
 use crate::identifier::StreamIdentifier;
 use crate::ethernet_forwarder::EthernetProxy;
 use crate::server;
-use crate::socket::Socket;
+use crate::socket::Sockets;
 use crate::tasks::{ClientTaskSender, ServerTaskSender};
 
 #[derive(Debug)]
@@ -212,7 +212,7 @@ impl ServerCapsuleSession for ConnectEthernetServerSession {
     /// Sends datagram as an H3 Datagram or within a Capsule
     fn on_send_datagram(
         &mut self, mut dgram: crate::tasks::DatagramPayload,
-        mut context: server::SharedContext, _: &mut dyn Socket,
+        mut context: server::SharedContext, _: &mut Sockets,
     ) -> super::SessionResult<()> {
         dgram.prepend_context_id(0);
 	if self.use_capsules {
