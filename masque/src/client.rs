@@ -16,7 +16,7 @@ use crate::session::connect_ip::ConnectIpClientSession;
 use crate::session::connect_ethernet::ConnectEthernetClientSession;
 use crate::session::connect_udp;
 use crate::session::ClientCapsuleSession;
-use crate::socket::{Sockets, Socket};
+use crate::socket::Sockets;
 use crate::tasks::ClientTask;
 use crate::tasks::ClientTaskSender;
 use crate::tasks::CommonTask;

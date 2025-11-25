@@ -1,5 +1,5 @@
 use futures::stream::FuturesUnordered;
-use futures::{FutureExt, StreamExt};
+use futures::StreamExt;
 use std::net::SocketAddr;
 
 use std::sync::Arc;
@@ -89,7 +89,7 @@ impl From<args::ServerArgs> for ServerFields {
 
 pub struct ConnectionManager {
     server: Option<ServerFields>,
-    client: Option<ClientFields>,
+    // client: Option<ClientFields>,
     sockets: Sockets,
     // multipath_data: Arc<Mutex<MultipathData>>,
     // multipath_data: MultipathData,
@@ -135,7 +135,7 @@ impl ConnectionManager {
 
             quic_config.log_keys();
         }
-        for socket in sockets.iter() {
+        for (_addr, socket) in sockets.iter() {
             info!(
                 "Socket listening on {}",
                 socket.local_addr().unwrap()
@@ -165,6 +165,28 @@ impl ConnectionManager {
             h3_peers: HashMap::new(),
         }
     }
+
+    // TODO: do i want to always non block the connection if i can not send?
+    // because as long as i can not send, processing incoming packets or adding
+    // requests to the send queue is not relevant.
+    fn try_send_to(&mut self, from: SocketAddr, buf: &[u8], to: SocketAddr) -> Option<usize> {
+	let socket = self.sockets.get_mut(&from).expect("Local address must exist");
+        match socket.try_send(buf, to) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                // There are no more UDP packets to read, so end the read
+                // loop.
+                if e.kind() != std::io::ErrorKind::WouldBlock {
+                    panic!("send() failed: {:?}", e);
+                }
+
+                warn!("send() would block! Dropping packet here.");
+                None
+            },
+        }
+    }
+
+
 
     fn connect_to_server(
         &mut self, peer_addr: SocketAddr, domain: Option<String>, local_addr: std::net::SocketAddr,
@@ -218,13 +240,14 @@ impl ConnectionManager {
             let timeout = time::sleep(self.get_shortest_timeout());
             let tasks = self.event_handler.task_ready();
             //let readable = self.socket.readable();
-	    let mut sockets_readable = FuturesUnordered::new();
+	    let mut sockets_unordered = FuturesUnordered::new();
 	    // let socket_futures_next = if mp_data_mut.multipath_sockets.is_empty() {
 	    // 	futures::future::pending().boxed() // never completes
 	    // } else {
-	    for socket in self.sockets.iter() {
-		    sockets_readable.push(socket.readable());
-		}
+	    for (_addr, socket) in self.sockets.iter_mut() {
+		    sockets_unordered.push(socket.readable());
+	    }
+	    let sockets_readable = Box::pin(sockets_unordered.next());
 	    //Box::pin(mp_futures.next())
 	    // };
 
@@ -234,23 +257,27 @@ impl ConnectionManager {
                 //     self.process_socket_events(out, buf);
                 // }
                 _ = sockets_readable => {
+		    //drop(sockets_readable);
+		    drop(sockets_unordered);
                     trace!("recv on socket");
                     self.process_socket_events(out, buf);
                 }
                 _ = timeout => {
 		    trace!("Waking up after timeout");
+		    drop(sockets_unordered);
                     self.on_timeout();
                 }
                 _ = tasks => {
 		    trace!("Task is ready");
+		    drop(sockets_unordered);
                     self.event_handler.handle_tasks(&mut self.h3_peers, &mut self.sockets);
                     if self.server.is_none() {
                         let conn_tasks = self.event_handler.get_connection_tasks();
                         for (peer_addr, domain, sender) in conn_tasks {
-			    let local_addr = self.sockets.iter().find(|&(_addr, socket)| socket.is_initial()).expect("At least one must be initial");
+			    let (local_addr, _socket) = self.sockets.iter().find(|&(_addr, socket)| socket.is_initial()).expect("At least one must be initial");
                             let conn_id = self.connect_to_server(peer_addr,
 								 domain,
-								 self.client.unwrap().initial_socket_addr);
+								 *local_addr);
                             sender.send(conn_id).unwrap();
                         }
                     }
@@ -284,9 +311,9 @@ impl ConnectionManager {
 
 		for local_addr in self.sockets.keys() {
 		    // no paths associated yet with this local addr, so let's try to probe
-		    if conn.paths_iter(local_addr).count() == 0 {
+		    if conn.paths_iter(*local_addr).count() == 0 {
 			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
-			match conn.probe_path(new_path_id, local_addr, h3_peer.peer_addr) {
+			match conn.probe_path(new_path_id, *local_addr, h3_peer.peer_addr) {
                             Ok((path_id, _cid)) => {
 				info!("probe path id={} ({} -> {})", path_id, local_addr, h3_peer.peer_addr);
                             },
@@ -354,7 +381,7 @@ impl ConnectionManager {
     // non blocking processing of socket events. Preferrably called if the socket
     // is known to be readable
     pub fn process_socket_events(&mut self, out: &mut [u8], buf: &mut [u8]) {
-	for (loal_addr, socket) in self.sockets.iter_mut() {
+	for (local_addr, socket) in self.sockets.iter_mut() {
 	    // Read incoming UDP packets from the socket and feed them to quiche,
             // until there are no more packets to read.
             'read: loop {
@@ -390,7 +417,7 @@ impl ConnectionManager {
 		};
 
 		let recv_info = quiche::RecvInfo {
-                    to: local_addr,
+                    to: *local_addr,
                     from,
 		};
 
@@ -421,7 +448,7 @@ impl ConnectionManager {
                     && self.server.is_some()
                 {
                     info!("trying to create a new quic connection peer");
-                    match self.create_new_client_quic_peer(&hdr, local_addr, from, out) {
+                    match self.create_new_client_quic_peer(&hdr, *local_addr, from, out) {
                         Err(e) => {
                             if e.kind() == std::io::ErrorKind::WouldBlock {
                                 debug!("send() would block");
@@ -482,7 +509,7 @@ impl ConnectionManager {
 		debug!("{} processed {} bytes", quic_peer.trace_id(), read);
 
 		if quic_peer.is_established() && self.server.is_none() {
-                    self.socket
+                    socket
 			.add_target_cid(quic_peer.destination_id().into());
 		}
 
@@ -515,7 +542,7 @@ impl ConnectionManager {
 		};
             }
 	    for h3_peer in self.h3_peers.values_mut() {
-		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.socket);
+		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.sockets);
             }
 	}
     }
@@ -574,8 +601,8 @@ impl ConnectionManager {
                     },
                 };
 
-                if Self::try_send_to(
-		    self.socket.get_mut(send_info.from).unwrap(),
+                if self.try_send_to(
+		    send_info.from,
                     &out[..write],
                     send_info.to,
                 )
@@ -612,26 +639,6 @@ impl ConnectionManager {
             .retain(|_, h3_conn| is_conn_active(&h3_conn.quic_conn));
     }
 
-    // TODO: do i want to always non block the connection if i can not send?
-    // because as long as i can not send, processing incoming packets or adding
-    // requests to the send queue is not relevant.
-    fn try_send_to(socket: &mut S, buf: &[u8], to: SocketAddr) -> Option<usize> {
-        match socket.try_send(buf, to) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                // There are no more UDP packets to read, so end the read
-                // loop.
-                if e.kind() != std::io::ErrorKind::WouldBlock {
-                    panic!("send() failed: {:?}", e);
-                }
-
-                warn!("send() would block! Dropping packet here.");
-                None
-            },
-        }
-    }
-
-
     /// Create a new client peer.
     /// returns:
     /// An io::Error, if sending through the socket fails.
@@ -656,7 +663,7 @@ impl ConnectionManager {
 
             let out = &out[..len];
 
-            Self::try_send_to(self.sockets.get_mut(&local_addr).unwrap(), out, from);
+            self.try_send_to(local_addr, out, from);
             return Ok(None);
         }
 
@@ -692,7 +699,7 @@ impl ConnectionManager {
 
                 let out = &out[..len];
 
-                Self::try_send_to(self.sockets.get_mut(&local_addr).unwrap(), out, from);
+                self.try_send_to(local_addr, out, from);
                 return Ok(None);
             }
 
@@ -719,7 +726,7 @@ impl ConnectionManager {
         let mut quic_conn = quiche::accept(
             &scid,
             odcid.as_ref(),
-            self.local_addr,
+            local_addr,
             from,
             &mut self.quic_config,
         )
@@ -731,7 +738,7 @@ impl ConnectionManager {
             }
         }
         #[cfg(feature = "qlog")]
-        self.add_qlog(&mut quic_conn, &scid, &self.local_addr);
+        self.add_qlog(&mut quic_conn, &scid, &local_addr);
 
         let scid: ConnectionIdentifier = scid.into();
         self.quic_peers.insert(scid.clone(), quic_conn);
@@ -814,7 +821,7 @@ impl Http3Connection {
 
     pub fn handle_events(
         &mut self, event_handler: &mut dyn Http3EventHandler,
-        socket: &mut dyn Socket,
+        socket: &mut Sockets,
     ) {
         // Handle writable streams.
         for stream_id in self.quic_conn.writable() {
@@ -867,7 +874,7 @@ impl Http3Connection {
 
                     // Directly probe the new path.
                     self.quic_conn
-                        .probe_path(local_addr, peer_addr)
+                        .probe_path(pid, local_addr, peer_addr)
                         .map_err(|e| error!("cannot probe: {}", e))
                         .ok();
                 },
@@ -882,7 +889,7 @@ impl Http3Connection {
                     );
                     if self.quic_conn.is_multipath_enabled() {
                         self.quic_conn
-                            .set_active(local_addr, peer_addr, true)
+                            .set_active(pid, true)
                             .map_err(|e| error!("cannot set path active: {}", e))
                             .ok();
                     }
@@ -897,23 +904,22 @@ impl Http3Connection {
                         pid
                     );
                 },
-                quiche::PathEvent::Closed(local_addr, peer_addr, err, reason) => {
+                quiche::PathEvent::Closed(local_addr, peer_addr, err_code) => {
                     info!(
-                        "{} Path ({}, {}) with ID {} is now closed and unusable; err = {} reason = {:?}",
+                        "{} Path ({}, {}) with ID {} is now closed and unusable; err code = {}",
                         self.quic_conn.trace_id(),
                         local_addr,
                         peer_addr,
                         pid,
-                        err,
-                        reason,
+                        err_code,
                     );
                 },
 
-                quiche::PathEvent::ReusedSourceConnectionId(cid_seq, old, new) => {
+                quiche::PathEvent::ReusedSourceConnectionId(_cid_seq, _old, _new) => {
                     info!("");
                 },
 
-                quiche::PathEvent::PeerMigrated(local_addr, peer_addr) => {
+                quiche::PathEvent::PeerMigrated(_local_addr, _peer_addr) => {
                     info!("");
                 },
 
@@ -923,7 +929,7 @@ impl Http3Connection {
                         path_status, addr, pid
                     );
                     self.quic_conn
-                        .set_path_status(addr.0, addr.1, path_status, false)
+                        .set_path_status(pid, path_status, false)
                         .map_err(|e| error!("cannot follow status request: {}", e))
                         .ok();
                 },

@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 
 
 /// Describes a set of sockets used within one connection for multipath
-pub type Sockets = HashMap<SocketAddr, dyn Socket>;
+pub type Sockets = HashMap<SocketAddr, Box<dyn Socket>>;
 
 #[async_trait]
 pub trait Socket {
@@ -34,7 +34,7 @@ pub trait Socket {
 
     fn is_initial(&self) -> bool;
 
-    pub async fn wait_initialization(&mut self);
+    async fn wait_initialization(&mut self);
 }
 
 pub enum SocketType {
@@ -45,14 +45,14 @@ pub enum SocketType {
 impl SocketType {
     pub fn to_dyn(&mut self) -> &mut dyn Socket {
         match self {
-            SocketType::Udp(s) => s,
+            SocketType::Base(s) => s,
             SocketType::Layered(s) => s,
         }
     }
 }
 
 pub struct BaseSocket{
-    pub initial: bool,
+    pub is_initial: bool,
     pub socket: UdpSocket,
 }
 

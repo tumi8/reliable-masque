@@ -23,7 +23,7 @@ use crate::session::connect_udp;
 use crate::session::connect_udp::ConnectUdpServerSession;
 use crate::session::connect_ethernet::ConnectEthernetServerSession;
 use crate::session::ServerCapsuleSession;
-use crate::socket::{Sockets, Socket};
+use crate::socket::{Sockets};
 use crate::tasks::CommonTask;
 use crate::tasks::ReadynessCheckableUnboundedReceiver;
 use crate::tasks::ServerTask;
