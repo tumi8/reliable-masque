@@ -356,58 +356,58 @@ impl ClientCapsuleSession for ConnectUdpClientSession {
         context: client::SharedContext,
     ) {
         match task {
-            ClientStreamTask::RegisterClientCID {
-                response_sender,
-                registered_conn_id,
-            } => {
-                let virtual_conn_id = ConnectionIdentifier::random();
-                info!(
-                    "Registering client CID {:?} with virtual CID {:?}",
-                    registered_conn_id, virtual_conn_id,
-                );
-                inform underlying connect/socket to add a new mapping
-                context.socket.add_client_cid(virtual_conn_id.clone());
-                match self.capsule_stream.send_capsule(
-                    context.peer,
-                    Capsule::VirtualConnId(VirtualConnectionIdCapsule {
-                        id_type: ConnectionIdCapsuleType::RegisterClientCID,
-                        connection_id: registered_conn_id.clone().into(),
-                        virtual_connection_id: virtual_conn_id.clone().into(),
-                        stateless_reset_token: vec![],
-                    }),
-                ) {
-                    Ok(_) => (),
-                    Err(e) => {
-                        response_sender.send(Err(e.into())).ok();
-                        return;
-                    },
-                };
-                context.quic_aware_mappings.register_client_cid(
-                    self.stream_id.clone(),
-                    registered_conn_id,
-                    virtual_conn_id,
-                    response_sender,
-                );
-            },
-            ClientStreamTask::RegisterTargetCID {
-                response_sender,
-                registered_conn_id,
-            } => {
-                info!("Registering target CID {:?}", registered_conn_id,);
-                if let Err(e) = self.capsule_stream.send_capsule(
-                    context.peer,
-                    Capsule::ConnId(ConnectionIdCapsule {
-                        id_type: ConnectionIdCapsuleType::RegisterTargetCID,
-                        connection_id: registered_conn_id.clone().into(),
-                    }),
-                ) {
-                    response_sender.send(Err(e.into())).ok();
-                    return;
-                }
-                context
-                    .quic_aware_mappings
-                    .register_target_cid(registered_conn_id, response_sender);
-            },
+            // ClientStreamTask::RegisterClientCID {
+            //     response_sender,
+            //     registered_conn_id,
+            // } => {
+            //     let virtual_conn_id = ConnectionIdentifier::random();
+            //     info!(
+            //         "Registering client CID {:?} with virtual CID {:?}",
+            //         registered_conn_id, virtual_conn_id,
+            //     );
+            //     // inform underlying connect/socket to add a new mapping
+            //     context.socket.add_client_cid(virtual_conn_id.clone());
+            //     match self.capsule_stream.send_capsule(
+            //         context.peer,
+            //         Capsule::VirtualConnId(VirtualConnectionIdCapsule {
+            //             id_type: ConnectionIdCapsuleType::RegisterClientCID,
+            //             connection_id: registered_conn_id.clone().into(),
+            //             virtual_connection_id: virtual_conn_id.clone().into(),
+            //             stateless_reset_token: vec![],
+            //         }),
+            //     ) {
+            //         Ok(_) => (),
+            //         Err(e) => {
+            //             response_sender.send(Err(e.into())).ok();
+            //             return;
+            //         },
+            //     };
+            //     context.quic_aware_mappings.register_client_cid(
+            //         self.stream_id.clone(),
+            //         registered_conn_id,
+            //         virtual_conn_id,
+            //         response_sender,
+            //     );
+            // },
+            // ClientStreamTask::RegisterTargetCID {
+            //     response_sender,
+            //     registered_conn_id,
+            // } => {
+            //     info!("Registering target CID {:?}", registered_conn_id,);
+            //     if let Err(e) = self.capsule_stream.send_capsule(
+            //         context.peer,
+            //         Capsule::ConnId(ConnectionIdCapsule {
+            //             id_type: ConnectionIdCapsuleType::RegisterTargetCID,
+            //             connection_id: registered_conn_id.clone().into(),
+            //         }),
+            //     ) {
+            //         response_sender.send(Err(e.into())).ok();
+            //         return;
+            //     }
+            //     context
+            //         .quic_aware_mappings
+            //         .register_target_cid(registered_conn_id, response_sender);
+            // },
             _ => error!("Received unexpected task: {:?}", task),
         }
     }
@@ -456,8 +456,8 @@ fn send_with_virtual_conn_id(
             );
             layered_encryption::encrypt_packet(key, quic_packet, MAX_CONN_ID_LEN);
         }
-	let (_addr, socket) =  sockets.iter()
-	    .find(|&(_addr, socket)| socket.is_initial())
+	let (_addr, socket) =  sockets.iter_mut()
+	    .find(|(_addr, socket)| socket.is_initial())
 	    .expect("At least on must be initial");
 
         match socket.try_send(quic_packet, peer.peer_addr) {

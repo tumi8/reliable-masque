@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 
 
 /// Describes a set of sockets used within one connection for multipath
-pub type Sockets = HashMap<SocketAddr, Box<dyn Socket>>;
+pub type Sockets = HashMap<SocketAddr, Box<dyn Socket + Send>>;
 
 #[async_trait]
 pub trait Socket {

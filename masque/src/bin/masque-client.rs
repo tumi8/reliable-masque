@@ -5,7 +5,7 @@ use clap::Parser;
 use masque::args::ClientArgs;
 use masque::args::ClientCommand;
 
-use masque::connection::ClientConnectionManager;
+use masque::connection::ConnectionManager;
 
 use masque::identifier::ConnectionIdentifier;
 
@@ -45,11 +45,11 @@ async fn create_socket(local: SocketAddr, peer_addr: SocketAddr, is_initial: boo
     // server address. This is needed on macOS and BSD variants that don't
     // support binding to IN6ADDR_ANY for both v4 and v6.
     let bind_addr = if address_types_match(local, peer_addr) {
-                addr
-            } else {
-                panic!("address types not matching")
-            };
-    BaseSocket { initial: is_initial,
+        local
+    } else {
+        panic!("address types not matching")
+    };
+    BaseSocket { is_initial: is_initial,
 		 socket: tokio::net::UdpSocket::bind(bind_addr).await.unwrap(),
     }
 }
@@ -79,7 +79,7 @@ async fn connect_h3(
     use_capsules: bool,
 ) -> (ConnectionIdentifier, ClientTaskSender, JoinHandle<()>) {
     info!("Connecting to {}", peer_addr);
-    let (event_handler, task_sender) = ClientHandler::new(config, use_capsules);
+    let (event_handler, mut task_sender) = ClientHandler::new(config, use_capsules);
     let context = ConnectionManager::new(
         sockets,
         Box::new(config.clone()),
@@ -181,13 +181,12 @@ async fn actual_main() {
         hops.push(url.clone());
     }
 
-    let base_sockets = Sockets::new();
-    let initial_socket_addr = args.addresses.first().expect("At least one address must be provided");
+    let mut base_sockets = Sockets::new();
     
     for (i, address) in args.addresses.iter().enumerate() {
 	let is_initial = if i == 0 { true } else { false };
-	sockets.insert(address,
-		       create_socket(*address, base_hop, is_initial).await);
+	base_sockets.insert(*address,
+			    Box::new(create_socket(*address, base_hop, is_initial).await));
     }
 
     // let base_socket = match args.addresses.is_empty() {

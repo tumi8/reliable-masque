@@ -257,7 +257,6 @@ impl ConnectionManager {
                 //     self.process_socket_events(out, buf);
                 // }
                 _ = sockets_readable => {
-		    //drop(sockets_readable);
 		    drop(sockets_unordered);
                     trace!("recv on socket");
                     self.process_socket_events(out, buf);
@@ -381,11 +380,12 @@ impl ConnectionManager {
     // non blocking processing of socket events. Preferrably called if the socket
     // is known to be readable
     pub fn process_socket_events(&mut self, out: &mut [u8], buf: &mut [u8]) {
-	for (local_addr, socket) in self.sockets.iter_mut() {
+	let local_addrs: Vec<std::net::SocketAddr> = self.sockets.keys().cloned().collect();
+	for local_addr in local_addrs.iter() {
 	    // Read incoming UDP packets from the socket and feed them to quiche,
             // until there are no more packets to read.
             'read: loop {
-		let (len, from) = match socket.try_recv(buf) {
+		let (len, from) = match self.sockets.get_mut(&local_addr).expect("Must exist").try_recv(buf) {
                     Ok(v) => v,
                     Err(e) => {
 			// There are no more UDP packets to read, so end the read
@@ -509,7 +509,8 @@ impl ConnectionManager {
 		debug!("{} processed {} bytes", quic_peer.trace_id(), read);
 
 		if quic_peer.is_established() && self.server.is_none() {
-                    socket
+                    self.sockets.get_mut(&local_addr)
+                        .expect("Socket must exist")
 			.add_target_cid(quic_peer.destination_id().into());
 		}
 
@@ -579,24 +580,30 @@ impl ConnectionManager {
     fn send_packets(&mut self, out: &mut [u8]) {
         // need to explicitly borrow the connection in order to be able to borrow
         // self.
-        let quic_conns = self.quic_peers.values_mut();
-        let h3_conns = self.h3_peers.values_mut().map(|h3| &mut h3.quic_conn);
-        let all_conns = quic_conns.chain(h3_conns);
+        // let quic_conns = self.quic_peers.values_mut();
+        // let h3_conns = self.h3_peers.values_mut().map(|h3| &mut h3.quic_conn);
+        // let all_conns = quic_conns.chain(h3_conns);
 
-        for quic_conn in all_conns {
+	let all_cids: Vec<ConnectionIdentifier> = self.quic_peers.keys()
+	    .chain(self.h3_peers.keys())
+	    .cloned()
+	    .collect();
+
+        for cid in all_cids {
             loop {
-                let (write, send_info) = match quic_conn.send(out) {
+		let trace_id = self.quic_peers.get_mut(&cid).unwrap().trace_id().to_owned();
+                let (write, send_info) = match self.quic_peers.get_mut(&cid).unwrap().send(out) {
                     Ok(v) => v,
 
                     Err(quiche::Error::Done) => {
-                        debug!("{} done writing", quic_conn.trace_id());
+                        debug!("{} done writing", trace_id);
                         break;
                     },
 
                     Err(e) => {
-                        error!("{} send failed: {:?}", quic_conn.trace_id(), e);
+                        error!("{} send failed: {:?}", trace_id, e);
 
-                        quic_conn.close(false, 0x1, b"fail").ok();
+                        // conn.close(false, 0x1, b"fail").ok();
                         break;
                     },
                 };
@@ -611,7 +618,7 @@ impl ConnectionManager {
                     break;
                 }
 
-                debug!("{} written {} bytes from {} to {}", quic_conn.trace_id(), write,
+                debug!("{} written {} bytes from {} to {}", trace_id, write,
 		       send_info.from,
 		       send_info.to);
             }

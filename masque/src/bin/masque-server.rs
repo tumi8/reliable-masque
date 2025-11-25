@@ -7,6 +7,7 @@ use clap::Parser;
 use masque::args::ServerArgs;
 use masque::connection::ConnectionManager;
 use masque::server::ServerHandler;
+use masque::socket::{BaseSocket, Sockets};
 
 #[tokio::main]
 async fn main() {
@@ -17,26 +18,25 @@ async fn main() {
     let args = ServerArgs::parse();
 
     // Create the UDP listening socket, and register it with the event loop.
-    let mut port = args.listen.port();
+    let port = args.listen.port();
     let addr = args.listen.ip();
-    let socket = loop {
-        let saddr = SocketAddr::new(addr, port);
-        if let Ok(s) = tokio::net::UdpSocket::bind(saddr).await {
-            break s;
-        }
-        warn!("bind failed, trying port {}", port);
-        port += 1;
+    let saddr = SocketAddr::new(args.listen.ip(), args.listen.port());
+    let socket = BaseSocket {
+	is_initial: true,
+	socket: tokio::net::UdpSocket::bind(saddr).await.expect("Socket address is available"),
     };
-    info!("listening on {:}", socket.local_addr().unwrap());
-
+    info!("listening on {:}", saddr);
+    
+    let mut sockets = Sockets::new();
+    sockets.insert(saddr, Box::new(socket));
+    
     let (server_handler, mut _task_sender) = ServerHandler::new(args.ip_addr, args.common_args.capsules);
     let context = ConnectionManager::new(
-        socket,
+        sockets,
         Box::new(args.clone()),
         args.common_args.pacing,
         Some(args.into()),
         Box::new(server_handler),
-	Vec::new(),
     );
 
     info!("starting event loop");
