@@ -424,6 +424,7 @@ impl ConnectionManager {
 		if hdr.ty == quiche::Type::Short
                     && !self.quic_peers.contains_key(hdr.dcid.as_ref())
                     && !self.h3_peers.contains_key(hdr.dcid.as_ref())
+		    && !self.seen_cids.contains(hdr.dcid.as_ref())
 		{
                     self.event_handler.on_unknown_cid_short_header(
 			&hdr.dcid.into(),
@@ -445,6 +446,7 @@ impl ConnectionManager {
 		let created_conn_id =
                     if !self.quic_peers.contains_key(hdr.dcid.as_ref())
                     && !self.h3_peers.contains_key(hdr.dcid.as_ref())
+		    && !self.seen_cids.contains(hdr.dcid.as_ref())
                     && self.server.is_some()
                 {
                     info!("trying to create a new quic connection peer");
@@ -518,6 +520,9 @@ impl ConnectionManager {
 		match self.h3_peers.get_mut(connection_id) {
                     Some(v) => v,
                     None => {
+			if self.seen_cids.contains(connection_id) {
+			    continue 'read;
+			}
 			let conn_id: ConnectionIdentifier =
                             connection_id.to_vec().into();
 			match Self::try_create_h3_conn(
