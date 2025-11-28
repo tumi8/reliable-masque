@@ -18,8 +18,6 @@ async fn main() {
     let args = ServerArgs::parse();
 
     // Create the UDP listening socket, and register it with the event loop.
-    let port = args.listen.port();
-    let addr = args.listen.ip();
     let saddr = SocketAddr::new(args.listen.ip(), args.listen.port());
     let socket = BaseSocket {
 	is_initial: true,

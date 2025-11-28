@@ -2,9 +2,7 @@ use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use std::net::SocketAddr;
 
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
 use tokio::sync::oneshot::Sender;
 use tokio::time;
 
@@ -18,11 +16,9 @@ use std::collections::VecDeque;
 use crate::args;
 use crate::args::HttpQuicConfigProvider;
 use crate::args::MAX_DATAGRAM_SIZE;
-use crate::client::ClientHandler;
 use crate::identifier::ConnectionIdentifier;
 use crate::identifier::StreamIdentifier;
 use crate::socket::{Sockets, Socket};
-use crate::tasks::ClientTaskSender;
 use crate::tasks::DatagramPayload;
 
 // const MAX_DATAGRAM_SIZE: usize = 1400;
@@ -110,7 +106,7 @@ pub struct ConnectionManager {
 
 impl ConnectionManager {
     pub fn new(
-        sockets: Sockets, config: Box<dyn HttpQuicConfigProvider>, pacing: bool,
+        sockets: Sockets, config: Box<dyn HttpQuicConfigProvider>, _pacing: bool,
         server: Option<ServerFields>,
 	// client: Option<ClientFields>,
 	event_handler: Box<dyn Http3EventHandler>,

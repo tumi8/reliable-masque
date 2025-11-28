@@ -14,7 +14,6 @@ use masque::session::connect_udp;
 use masque::socket::LayeredSocket;
 use masque::socket::Socket;
 use masque::socket::Sockets;
-use masque::socket::SocketType;
 use masque::socket::BaseSocket;
 
 use masque::tasks::ClientTaskSender;
@@ -27,7 +26,6 @@ use std::net::SocketAddr;
 use std::net::ToSocketAddrs;
 use tokio::io::AsyncBufReadExt;
 use tokio::io::BufReader;
-use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 
 use url::Url;
@@ -120,7 +118,9 @@ async fn build_proxy_chain(
 		conn_id.clone(),
 		args.get_quic_aware_info(),
 	    ).await;
-	    layered_sockets = SocketType::Layered(next_layered_socket);
+	    layered_sockets = Sockets::new();
+	    layered_sockets.insert(first_socket_addr(next_hop),
+				   Box::new(next_layered_socket));
 	    hop_contexts.push((conn_id, sender, join_handle));
 	} else {
 	    hop_contexts.push((conn_id, sender, join_handle));
