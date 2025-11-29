@@ -83,10 +83,19 @@ impl From<args::ServerArgs> for ServerFields {
 //     multipath_seen_cids: HashSet<ConnectionIdentifier>,
 // }
 
+pub struct Path {
+    pub source: SocketAddr,
+    pub dest: SocketAddr,
+    pub active: bool,
+    pub path_id: Option<u64>,
+    pub is_layered: bool,
+}
+
 pub struct ConnectionManager {
     server: Option<ServerFields>,
     // client: Option<ClientFields>,
     sockets: Sockets,
+    paths: Vec<Path>,
     // multipath_data: Arc<Mutex<MultipathData>>,
     // multipath_data: MultipathData,
 
@@ -107,6 +116,7 @@ pub struct ConnectionManager {
 impl ConnectionManager {
     pub fn new(
         sockets: Sockets, config: Box<dyn HttpQuicConfigProvider>, _pacing: bool,
+	paths: Vec<Path>,
         server: Option<ServerFields>,
 	// client: Option<ClientFields>,
 	event_handler: Box<dyn Http3EventHandler>,
@@ -147,6 +157,7 @@ impl ConnectionManager {
             server,
 	    // client,
             sockets,
+	    paths,
 
             quic_config,
             h3_config,
@@ -308,9 +319,13 @@ impl ConnectionManager {
 		    // no paths associated yet with this local addr, so let's try to probe
 		    if conn.paths_iter(*local_addr).count() == 0 {
 			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
-			match conn.probe_path(new_path_id, *local_addr, h3_peer.peer_addr) {
+			let new_path = self.paths.iter_mut().find(|path| !path.active).expect("One path must be available");
+			
+			match conn.probe_path(new_path_id, *local_addr, new_path.dest) {
                             Ok((path_id, _cid)) => {
-				info!("probe path id={} ({} -> {})", path_id, local_addr, h3_peer.peer_addr);
+				info!("probe path id={} ({} -> {})", path_id, local_addr, new_path.dest);
+				new_path.active = true;
+				new_path.path_id = Some(path_id);
                             },
                             Err(e) => error!("probe path ({} -> {}): {:?}", local_addr, h3_peer.peer_addr, e),
 			}

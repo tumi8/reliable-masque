@@ -5,7 +5,7 @@ use clap::Parser;
 use masque::args::ClientArgs;
 use masque::args::ClientCommand;
 
-use masque::connection::ConnectionManager;
+use masque::connection::{Path, ConnectionManager};
 
 use masque::identifier::ConnectionIdentifier;
 
@@ -72,6 +72,7 @@ async fn create_layered_socket(
 
 async fn connect_h3(
     sockets: Sockets,
+    paths: Vec<Path>,
     peer_addr: SocketAddr,
     config: &ClientArgs,
     use_capsules: bool,
@@ -82,6 +83,7 @@ async fn connect_h3(
         sockets,
         Box::new(config.clone()),
         config.common_args.pacing,
+	paths,
         None,
 	// Some(ClientFields { initial_socket_addr }),
         Box::new(event_handler),
@@ -94,54 +96,54 @@ async fn connect_h3(
     (conn_id, task_sender, main_loop)
 }
 
-async fn build_proxy_chain(
-    base_sockets: Sockets, hops: Vec<Url>, args: &ClientArgs,
-    use_capsules: bool,
-) -> Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)> {
-    let mut hop_contexts = Vec::new();
+// async fn build_proxy_chain(
+//     base_sockets: Sockets, hops: Vec<Url>, args: &ClientArgs,
+//     use_capsules: bool,
+// ) -> Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)> {
+//     let mut hop_contexts = Vec::new();
 
-    // // first socket is an UDP socket
-    // let mut layered_socket = SocketType::Udp(base_sockets);
-    let mut layered_sockets = base_sockets;
-    let mut hop_iter = hops.iter().peekable();
-    while let Some(hop) = hop_iter.next() {
-	let peer_addr = first_socket_addr(hop);
-	let (conn_id, mut sender, join_handle) = connect_h3(layered_sockets, peer_addr, args, use_capsules).await;
-	// let (conn_id, mut sender, join_handle) = match layered_socket {
-	//     SocketType::Udp(s) => connect_h3(s, peer_addr, initial_socket_addr, args, use_capsules).await,
-	//     SocketType::Layered(s) => connect_h3(s, peer_addr, initial_socket_addr, args, use_capsules).await,
-	// };
-	if let Some(next_hop) = hop_iter.peek() {
-	    let next_layered_socket = create_layered_socket(
-		first_socket_addr(next_hop),
-		&mut sender,
-		conn_id.clone(),
-		args.get_quic_aware_info(),
-	    ).await;
-	    layered_sockets = Sockets::new();
-	    layered_sockets.insert(first_socket_addr(next_hop),
-				   Box::new(next_layered_socket));
-	    hop_contexts.push((conn_id, sender, join_handle));
-	} else {
-	    hop_contexts.push((conn_id, sender, join_handle));
-	    break;
-	}
-    }
-    hop_contexts
-}
+//     // // first socket is an UDP socket
+//     // let mut layered_socket = SocketType::Udp(base_sockets);
+//     let mut layered_sockets = base_sockets;
+//     let mut hop_iter = hops.iter().peekable();
+//     while let Some(hop) = hop_iter.next() {
+// 	let peer_addr = first_socket_addr(hop);
+// 	let (conn_id, mut sender, join_handle) = connect_h3(layered_sockets, peer_addr, args, use_capsules).await;
+// 	// let (conn_id, mut sender, join_handle) = match layered_socket {
+// 	//     SocketType::Udp(s) => connect_h3(s, peer_addr, initial_socket_addr, args, use_capsules).await,
+// 	//     SocketType::Layered(s) => connect_h3(s, peer_addr, initial_socket_addr, args, use_capsules).await,
+// 	// };
+// 	if let Some(next_hop) = hop_iter.peek() {
+// 	    let next_layered_socket = create_layered_socket(
+// 		first_socket_addr(next_hop),
+// 		&mut sender,
+// 		conn_id.clone(),
+// 		args.get_quic_aware_info(),
+// 	    ).await;
+// 	    layered_sockets = Sockets::new();
+// 	    layered_sockets.insert(first_socket_addr(next_hop),
+// 				   Box::new(next_layered_socket));
+// 	    hop_contexts.push((conn_id, sender, join_handle));
+// 	} else {
+// 	    hop_contexts.push((conn_id, sender, join_handle));
+// 	    break;
+// 	}
+//     }
+//     hop_contexts
+// }
 
-async fn destroy_proxy_chain(
-    hop_contexts: Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)>,
-) {
-    let mut join_handles = Vec::new();
-    for (conn_id, mut sender, join_handle) in hop_contexts {
-        sender.close_connection(conn_id).await.ok();
-        join_handles.push(join_handle);
-    }
-    for join_handle in join_handles {
-        join_handle.await.unwrap();
-    }
-}
+// async fn destroy_proxy_chain(
+//     hop_contexts: Vec<(ConnectionIdentifier, ClientTaskSender, JoinHandle<()>)>,
+// ) {
+//     let mut join_handles = Vec::new();
+//     for (conn_id, mut sender, join_handle) in hop_contexts {
+//         sender.close_connection(conn_id).await.ok();
+//         join_handles.push(join_handle);
+//     }
+//     for join_handle in join_handles {
+//         join_handle.await.unwrap();
+//     }
+// }
 
 fn first_socket_addr(url: &Url) -> SocketAddr {
     url.to_socket_addrs().unwrap().next().unwrap()
@@ -174,20 +176,45 @@ async fn actual_main() {
 
     let args = ClientArgs::parse();
     dbg!(&args);
-    let mut hops = args.proxies.clone();
-    let base_hop = hops.first().map(first_socket_addr).unwrap();
+    // let mut  = args.proxies.clone();
+    // let base_hop = hops.first().map(first_socket_addr).unwrap();
     
-    if let ClientCommand::Http3Get { url } = &args.command {
-        hops.push(url.clone());
+    //if let ClientCommand::Http3Get { url } = &args.command {
+    //    hops.push(url.clone());
+    // }
+
+    let mut sockets = Sockets::new();
+    let mut paths = Vec::new();
+    let mut main_server_addr = None;
+    
+    for (i, (client_address, server_url)) in args.addresses.iter()
+	.zip(args.server_addresses.iter())
+	.enumerate()
+    {
+	let server_address = first_socket_addr(server_url);
+	let is_initial = if i == 0 {
+	    main_server_addr = Some(server_address);
+	    true
+	} else {
+	    false
+	};
+
+	sockets.insert(*client_address,
+			    Box::new(create_socket(*client_address, server_address, is_initial).await));
+	
+	paths.push(Path {
+	    source: *client_address,
+	    dest: server_address,
+	    active: is_initial,
+	    path_id: None,
+	    is_layered: false,
+	});
     }
 
-    let mut base_sockets = Sockets::new();
-    
-    for (i, address) in args.addresses.iter().enumerate() {
-	let is_initial = if i == 0 { true } else { false };
-	base_sockets.insert(*address,
-			    Box::new(create_socket(*address, base_hop, is_initial).await));
-    }
+    let (conn_id, mut task_sender, _join_handle) =
+	connect_h3(sockets, paths, main_server_addr.unwrap(),
+		   &args, args.common_args.capsules)
+	.await;
 
     // let base_socket = match args.addresses.is_empty() {
     //     true => create_socket(None, base_hop).await,
@@ -197,8 +224,8 @@ async fn actual_main() {
     //     }
     // };
 
-    let mut hop_contexts = build_proxy_chain(base_sockets, hops, &args, args.common_args.capsules).await;
-    let (conn_id, task_sender, _) = hop_contexts.last_mut().unwrap();
+    //let mut hop_contexts = build_proxy_chain(base_sockets, hops, &args, args.common_args.capsules).await;
+    //let (conn_id, task_sender, _) = hop_contexts.last_mut().unwrap();
 
     match &args.command {
         ClientCommand::Http3Get { url } => {
@@ -222,7 +249,7 @@ async fn actual_main() {
 	    info!("Initiating connect udp");
             let mut layered_socket = create_layered_socket(
                 *destination,
-                task_sender,
+                &mut task_sender,
                 conn_id.clone(),
                 masque::tasks::QuicAwareInfo::Proxying(
                     connect_udp::QuicAwareProxyingMode::Disabled,
@@ -325,10 +352,11 @@ async fn actual_main() {
             }
         },
         ClientCommand::TearDown => {
-            destroy_proxy_chain(hop_contexts).await;
+	    info!("Destroying and tearing down (not yet implemented)");
+            //destroy_proxy_chain(hop_contexts).await;
             return;
         },
     }
 
-    destroy_proxy_chain(hop_contexts).await;
+    // destroy_proxy_chain(hop_contexts).await;
 }

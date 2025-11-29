@@ -100,8 +100,8 @@ impl From<QuicAwareModeArg> for QuicAwareInfo {
 #[derive(Parser, Debug, Clone)]
 pub struct ClientArgs {
     #[arg(short, long)]
-    /// A list of intermediary MASQUE proxies to use
-    pub proxies: Vec<Url>,
+    /// A list of server addresses to use
+    pub server_addresses: Vec<Url>,
     /// What QUIC-aware proxying mode to use
     #[arg(short, long, default_value = "disabled")]
     pub quic_aware_proxying: QuicAwareModeArg,
@@ -182,9 +182,9 @@ impl ClientArgs {
 
 #[derive(Parser, Debug, Clone)]
 pub struct ServerArgs {
-    /// Address to listen on
+    /// Addresses to listen on
     #[arg(short, long, default_value = "0.0.0.0:4433")]
-    pub listen: SocketAddr,
+    pub listen: Vec<SocketAddr>,
     /// Path to the certificate file
     #[arg(short, long, default_value = "cert.crt")]
     pub cert: String,
