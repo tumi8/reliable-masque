@@ -57,12 +57,17 @@ class PathImpairments(IntEnum):
 
 
 def terminate(proc_pid):
-    process = psutil.Process(proc_pid)
+    try:
+        process = psutil.Process(proc_pid)
+    except psutil.NoSuchProcess:
+        print(f"Process {proc_pid} not found")
+        return
     for proc in process.children(recursive=True):
         proc.terminate()
         proc.wait()
     process.terminate()
     process.wait()
+
 
 def cdf(data):
     dat = np.array(data)
