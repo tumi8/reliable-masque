@@ -318,7 +318,7 @@ impl ConnectionManager {
 		for local_addr in self.sockets.keys() {
 		    trace!("Checking if a path on local addr {local_addr} should be probed");
 		    // no paths associated yet with this local addr, so let's try to probe
-		    if conn.paths_iter(*local_addr).count() == 0 && conn.available_dcids() > 0 {
+		    if conn.paths_iter(*local_addr).count() == 0 && conn.available_dcids() > 0  && self.server.is_none() {
 			trace!("Yes, let's probe");
 			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
 			let new_path = self.paths.iter_mut().find(|path| !path.active).expect("One path must be available");
@@ -502,14 +502,21 @@ impl ConnectionManager {
                     Some(h3_conn) => Some(&mut h3_conn.quic_conn),
                     None => self.quic_peers.get_mut(connection_id.as_ref()),
 		};
-		let quic_peer = match (quic_peer, self.server.is_some()) {
-                    (Some(v), _)=> v,
-                    (None, true) => panic!("Server implemtation should handle new incoming connection ids!"),
-                    (None, false) => {
-			warn!("Received packed from unexpected connection id. Ignoring.");
-			continue 'read;
-                    }
+		// let quic_peer = match (quic_peer, self.server.is_some()) {
+                //     (Some(v), _)=> v,
+                //     (None, true) => panic!("Server implemtation should handle new incoming connection ids!"),
+                //     (None, false) => {
+		// 	warn!("Received packed from unexpected connection id. Ignoring.");
+		// 	continue 'read;
+                //     }
+		// };
+		let quic_peer = match quic_peer {
+                    Some(v)=> v,
+                    None =>
+			&mut self.h3_peers.values_mut().next().unwrap().quic_conn
+			// todo really ugly, only supports a single connection now
 		};
+
 
 		// Process potentially coalesced packets.
 		let read = match quic_peer.recv(pkt_buf, recv_info) {
