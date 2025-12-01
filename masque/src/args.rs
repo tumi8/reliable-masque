@@ -100,6 +100,9 @@ impl From<QuicAwareModeArg> for QuicAwareInfo {
 #[derive(Parser, Debug, Clone)]
 pub struct ClientArgs {
     #[arg(short, long)]
+    /// A list of connect udp proxies to use
+    pub proxies: Vec<Url>,
+    #[arg(short, long)]
     /// A list of server addresses to use
     pub server_addresses: Vec<Url>,
     /// What QUIC-aware proxying mode to use

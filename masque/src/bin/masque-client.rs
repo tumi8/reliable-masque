@@ -11,6 +11,7 @@ use masque::identifier::ConnectionIdentifier;
 
 use masque::session::connect_udp;
 
+use masque::session::connect_udp::QuicAwareProxyingMode;
 use masque::socket::LayeredSocket;
 use masque::socket::Socket;
 use masque::socket::Sockets;
@@ -22,7 +23,7 @@ use masque::tasks::GetRequestDataWriter;
 use masque::client::ClientHandler;
 
 use std::io::Write;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::net::ToSocketAddrs;
 use tokio::io::AsyncBufReadExt;
 use tokio::io::BufReader;
@@ -183,10 +184,68 @@ async fn actual_main() {
     //    hops.push(url.clone());
     // }
 
+    let mut proxy_sockets = None;
+    let mut proxy_paths = None;
+    let mut main_proxy_addr = None;
+    let mut proxy_socket = None;
+    
+    // create inner things
+    if !args.proxies.is_empty() {
+	proxy_sockets = Some(Sockets::new());
+	proxy_paths = Some(Vec::new());
+
+	for (i, (client_address, proxy_url)) in args.addresses.iter()
+	    .zip(args.proxies.iter())
+	    .enumerate()
+	{
+	    let proxy_address = first_socket_addr(proxy_url);
+	    let is_initial = if i == 0 {
+		main_proxy_addr = Some(proxy_address);
+		true
+	    } else {
+		false
+	    };
+
+	    proxy_sockets.as_mut().unwrap()
+		.insert(*client_address,
+			Box::new(create_socket(*client_address, proxy_address, is_initial).await));
+	    
+	    proxy_paths.as_mut().unwrap()
+		.push(Path {
+		    source: *client_address,
+		    dest: proxy_address,
+		    active: is_initial,
+		    path_id: None,
+		    is_layered: false,
+		});
+	}
+	// conn h3
+	let (proxy_cid, mut proxy_sender, _proxy_join_handle) =
+	    connect_h3(proxy_sockets.unwrap(),
+		       proxy_paths.unwrap(),
+		       main_proxy_addr.unwrap(),
+		       &args, false)
+	    .await;
+	
+	// connect udp
+	proxy_socket= Some(
+	    proxy_sender.connect_udp(
+		proxy_cid,
+		format!(".well-known/masque/udp/{}/{}",
+			main_proxy_addr.unwrap().ip(),
+			main_proxy_addr.unwrap().port(),),
+		masque::tasks::QuicAwareInfo::Proxying(QuicAwareProxyingMode::Disabled))
+		.await
+		.unwrap());
+	proxy_socket.as_mut().unwrap().wait_initialization().await;
+    }
+    
+
     let mut sockets = Sockets::new();
     let mut paths = Vec::new();
     let mut main_server_addr = None;
-    
+    // Create middle things
+    assert_eq!(args.addresses.len(), args.server_addresses.len());
     for (i, (client_address, server_url)) in args.addresses.iter()
 	.zip(args.server_addresses.iter())
 	.enumerate()
@@ -211,6 +270,21 @@ async fn actual_main() {
 	});
     }
 
+    // add connect-udp socket and path
+    match proxy_socket {
+	Some(inner_socket) => {
+	    // let mut inner_sockets = Sockets::new();
+
+	    // inner_sockets.insert(Box::new(inner_socket));
+	    info!("Adding inner sockets");
+	    sockets.insert(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 17)), 0),
+			   Box::new(inner_socket));
+	}, 
+	None => {
+	    info!("No inner sockets")
+	},
+    }
+    
     let (conn_id, mut task_sender, _join_handle) =
 	connect_h3(sockets, paths, main_server_addr.unwrap(),
 		   &args, args.common_args.capsules)
