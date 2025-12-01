@@ -221,7 +221,7 @@ class Experiment:
 
             case DuT.multipath:
                 self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --initial-max-paths 2 --active-connection-id-limit 10 --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --listen 192.168.102.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- --initial-max-paths 2 --active-connection-id-limit 10 -a 192.168.101.2:0 -a 192.168.102.2:0 -p https://192.168.101.1:10443 -p https://192.168.102.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- --initial-max-paths 2 --active-connection-id-limit 10 -a 192.168.101.2:0 -a 192.168.102.2:0 -s https://192.168.101.1:10443 -s https://192.168.102.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
             
             case _:
                 raise ValueError("not yet implemented")

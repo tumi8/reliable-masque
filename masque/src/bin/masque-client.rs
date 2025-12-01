@@ -184,36 +184,37 @@ async fn actual_main() {
     //    hops.push(url.clone());
     // }
 
-    let mut proxy_sockets = None;
-    let mut proxy_paths = None;
     let mut main_proxy_addr = None;
     let mut proxy_socket = None;
+    let mut proxy_target = None;
     
     // create inner things
     if !args.proxies.is_empty() {
-	proxy_sockets = Some(Sockets::new());
-	proxy_paths = Some(Vec::new());
+	let mut proxy_sockets = Sockets::new();
+	let mut proxy_paths = Vec::new();
 
-	for (i, (client_address, proxy_url)) in args.addresses.iter()
+	for (i, ((client_address, proxy_url), proxy_to)) in args.addresses.iter()
 	    .zip(args.proxies.iter())
+	    .zip(args.proxy_to.iter())
 	    .enumerate()
 	{
 	    let proxy_address = first_socket_addr(proxy_url);
 	    let is_initial = if i == 0 {
 		main_proxy_addr = Some(proxy_address);
+		proxy_target = Some(*proxy_to);
 		true
 	    } else {
 		false
 	    };
 
-	    proxy_sockets.as_mut().unwrap()
+	    proxy_sockets
 		.insert(*client_address,
 			Box::new(create_socket(*client_address, proxy_address, is_initial).await));
 	    
-	    proxy_paths.as_mut().unwrap()
+	    proxy_paths
 		.push(Path {
 		    source: *client_address,
-		    dest: proxy_address,
+		    dest: proxy_target.unwrap(),
 		    active: is_initial,
 		    path_id: None,
 		    is_layered: false,
@@ -221,8 +222,8 @@ async fn actual_main() {
 	}
 	// conn h3
 	let (proxy_cid, mut proxy_sender, _proxy_join_handle) =
-	    connect_h3(proxy_sockets.unwrap(),
-		       proxy_paths.unwrap(),
+	    connect_h3(proxy_sockets,
+		       proxy_paths,
 		       main_proxy_addr.unwrap(),
 		       &args, false)
 	    .await;
@@ -232,8 +233,8 @@ async fn actual_main() {
 	    proxy_sender.connect_udp(
 		proxy_cid,
 		format!(".well-known/masque/udp/{}/{}",
-			main_proxy_addr.unwrap().ip(),
-			main_proxy_addr.unwrap().port(),),
+			proxy_target.unwrap().ip(),
+			proxy_target.unwrap().port(),),
 		masque::tasks::QuicAwareInfo::Proxying(QuicAwareProxyingMode::Disabled))
 		.await
 		.unwrap());
@@ -273,12 +274,19 @@ async fn actual_main() {
     // add connect-udp socket and path
     match proxy_socket {
 	Some(inner_socket) => {
-	    // let mut inner_sockets = Sockets::new();
-
-	    // inner_sockets.insert(Box::new(inner_socket));
+	    let proxy_source = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 17)), 0);
 	    info!("Adding inner sockets");
-	    sockets.insert(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 17)), 0),
+	    sockets.insert(proxy_source,
 			   Box::new(inner_socket));
+
+	    paths
+		.push(Path {
+		    source: proxy_source,
+		    dest: proxy_target.unwrap(), // address of masque server
+		    active: false,
+		    path_id: None,
+		    is_layered: true,
+		});
 	}, 
 	None => {
 	    info!("No inner sockets")
