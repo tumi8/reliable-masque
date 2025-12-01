@@ -103,7 +103,7 @@ pub struct ClientArgs {
     /// A list of connect udp proxies to use
     pub proxies: Vec<Url>,
 
-    #[arg(short, long)]
+    #[arg(long)]
     /// List where these proxies should connect to
     pub proxy_to: Vec<SocketAddr>,
 

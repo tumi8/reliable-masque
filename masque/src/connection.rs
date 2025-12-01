@@ -7,7 +7,7 @@ use tokio::sync::oneshot::Sender;
 use tokio::time;
 
 use quiche::h3::NameValue;
-use quiche::ConnectionId;
+use quiche::{PathId, ConnectionId};
 use ring::rand::*;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -176,8 +176,8 @@ impl ConnectionManager {
     // TODO: do i want to always non block the connection if i can not send?
     // because as long as i can not send, processing incoming packets or adding
     // requests to the send queue is not relevant.
-    fn try_send_to(&mut self, from: SocketAddr, buf: &[u8], to: SocketAddr) -> Option<usize> {
-	let socket = self.sockets.get_mut(&from).expect("Local address must exist");
+    fn try_send_to(socket: &mut Box<dyn Socket + Send>, _from: SocketAddr, buf: &[u8], to: SocketAddr) -> Option<usize> {
+	// let socket = self.sockets.get_mut(&from).expect("Local address must exist");
         match socket.try_send(buf, to) {
             Ok(v) => Some(v),
             Err(e) => {
@@ -192,8 +192,6 @@ impl ConnectionManager {
             },
         }
     }
-
-
 
     fn connect_to_server(
         &mut self, peer_addr: SocketAddr, domain: Option<String>, local_addr: std::net::SocketAddr,
@@ -291,10 +289,12 @@ impl ConnectionManager {
             }
 	    
 	    for h3_peer in self.h3_peers.values_mut() {
+		trace!("Iterating over h3 peer {} with address {}", h3_peer.conn_id, h3_peer.peer_addr);
                 h3_peer.handle_multipath_events();
 		let conn = &mut h3_peer.quic_conn;
 
                 for path_id in conn.path_ids() {
+		    trace!("path_id {path_id}");
                     while conn.scids_left_on_path(path_id) > 0 {
                         let (scid, reset_token) = generate_cid_and_reset_token(&rng);
 
@@ -316,18 +316,20 @@ impl ConnectionManager {
                 }
 
 		for local_addr in self.sockets.keys() {
+		    trace!("Checking if a path on local addr {local_addr} should be probed");
 		    // no paths associated yet with this local addr, so let's try to probe
-		    if conn.paths_iter(*local_addr).count() == 0 {
+		    if conn.paths_iter(*local_addr).count() == 0 && conn.available_dcids() > 0 {
+			trace!("Yes, let's probe");
 			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
 			let new_path = self.paths.iter_mut().find(|path| !path.active).expect("One path must be available");
 			
 			match conn.probe_path(new_path_id, *local_addr, new_path.dest) {
-                            Ok((path_id, _cid)) => {
+			    Ok((path_id, _cid)) => {
 				info!("probe path id={} ({} -> {})", path_id, local_addr, new_path.dest);
 				new_path.active = true;
 				new_path.path_id = Some(path_id);
-                            },
-                            Err(e) => error!("probe path ({} -> {}): {:?}", local_addr, h3_peer.peer_addr, e),
+			    },
+			    Err(e) => error!("probe path ({} -> {}): {:?}", local_addr, h3_peer.peer_addr, e),
 			}
 		    }
 		}
@@ -542,7 +544,7 @@ impl ConnectionManager {
                             &self.h3_config,
 			) {
                             Some(v) => {
-				info!("successfully created h3 connection!");
+				info!("successfully created h3 connection for cid!");
 				let h3_conn = Http3Connection::new(
                                     self.quic_peers.remove(&conn_id).unwrap(),
                                     v,
@@ -596,48 +598,64 @@ impl ConnectionManager {
     fn send_packets(&mut self, out: &mut [u8]) {
         // need to explicitly borrow the connection in order to be able to borrow
         // self.
-        // let quic_conns = self.quic_peers.values_mut();
-        // let h3_conns = self.h3_peers.values_mut().map(|h3| &mut h3.quic_conn);
-        // let all_conns = quic_conns.chain(h3_conns);
+        let quic_conns = self.quic_peers.values_mut();
+        let h3_conns = self.h3_peers.values_mut().map(|h3| &mut h3.quic_conn);
+        let all_conns = quic_conns.chain(h3_conns);
 
-	let all_cids: Vec<ConnectionIdentifier> = self.quic_peers.keys()
-	    .chain(self.h3_peers.keys())
-	    .cloned()
-	    .collect();
+	// let all_cids: Vec<ConnectionIdentifier> = self.quic_peers.keys()
+	//     .chain(self.h3_peers.keys())
+	//     .cloned()
+	//     .collect();
 
-        for cid in all_cids {
-            loop {
-		let trace_id = self.quic_peers.get_mut(&cid).unwrap().trace_id().to_owned();
-                let (write, send_info) = match self.quic_peers.get_mut(&cid).unwrap().send(out) {
-                    Ok(v) => v,
-
-                    Err(quiche::Error::Done) => {
-                        debug!("{} done writing", trace_id);
-                        break;
-                    },
-
-                    Err(e) => {
-                        error!("{} send failed: {:?}", trace_id, e);
-
-                        // conn.close(false, 0x1, b"fail").ok();
-                        break;
-                    },
-                };
-
-                if self.try_send_to(
-		    send_info.from,
-                    &out[..write],
-                    send_info.to,
-                )
-                .is_none()
-                {
-                    break;
-                }
-
-                debug!("{} written {} bytes from {} to {}", trace_id, write,
-		       send_info.from,
-		       send_info.to);
+        for quic_conn in all_conns {
+	    for path_stats in quic_conn.path_stats() {
+                trace!("{:?}", path_stats);
             }
+
+	    debug!("considering {} paths for scheduling", quic_conn.path_ids().len());
+            let order = min_rtt_scheduler(quic_conn);
+
+
+	    for (pid, local, peer) in order {
+                debug!("serving path ({} -> {})", local, peer);
+                loop {
+                    let (write, send_info) = match quic_conn.send_on_path(
+                        out,
+			Some(pid),
+                        Some(local),
+                        Some(peer),
+                    ) {
+                        Ok(v) => v,
+
+                        Err(quiche::Error::Done) => {
+                            debug!("{} done writing", quic_conn.trace_id());
+                            break;
+                        },
+
+                        Err(e) => {
+                            error!("{} send failed: {:?}", quic_conn.trace_id(), e);
+
+                            quic_conn.close(false, 0x1, b"fail").ok();
+                            break;
+                        },
+                    };
+
+		    // lookup suitable socket to send this packet
+		    let socket = self.sockets.get_mut(&local).unwrap();
+		    
+                    if Self::try_send_to(
+			socket,
+			send_info.from,
+                        &out[..write],
+                        send_info.to)
+                        .is_none()
+                    {
+                        break;
+                    }
+                    trace!("{} sent on main socket ({} -> {})", quic_conn.trace_id(), local, send_info.to);
+                    debug!("{} written {} bytes", quic_conn.trace_id(), write);
+		}
+	    }
         }
     }
 
@@ -686,7 +704,11 @@ impl ConnectionManager {
 
             let out = &out[..len];
 
-            self.try_send_to(local_addr, out, from);
+            Self::try_send_to(
+		self.sockets.get_mut(&local_addr).unwrap(),
+		local_addr,
+		out,
+		from);
             return Ok(None);
         }
 
@@ -722,7 +744,9 @@ impl ConnectionManager {
 
                 let out = &out[..len];
 
-                self.try_send_to(local_addr, out, from);
+                Self::try_send_to(
+		    self.sockets.get_mut(&local_addr).unwrap(),
+		    local_addr, out, from);
                 return Ok(None);
             }
 
@@ -788,8 +812,20 @@ impl ConnectionManager {
             );
         }
     }
-}
+	}
 
+	
+fn min_rtt_scheduler(
+    conn: &quiche::Connection,
+) -> impl Iterator<Item = (PathId, std::net::SocketAddr, std::net::SocketAddr)> {
+    trace!("using minRTT scheduler on {} paths", conn.path_ids().count());
+    use itertools::Itertools;
+    conn.path_stats()
+        .filter(|p| !matches!(p.state, quiche::PathState::Closed(_)))
+        .sorted_by_key(|p| p.rtt)
+        .map(|p| (p.path_id, p.local_addr, p.peer_addr,))
+}
+	
 pub fn make_qlog_writer(
     dir: &std::ffi::OsStr, role: &str, id: &str,
 ) -> std::io::BufWriter<std::fs::File> {
