@@ -137,53 +137,6 @@ def write_hdr_csv(hdr_data, path):
         for row in hdr_data:
             w.writerow(row)
 
-def parse_inner_loss_info(outpath):
-    ret = {}
-    with open(outpath / "vl1_stats.js") as jsonfile:
-        data = json.load(jsonfile)
-        ret['vl1_rx_pkts'] = data[0]['stats64']['rx']['packets']
-        ret['vl1_tx_pkts'] = data[0]['stats64']['tx']['packets']
-    with open(outpath / "vr1_stats.js") as jsonfile:
-        data = json.load(jsonfile)
-        ret['vr1_rx_pkts'] = data[0]['stats64']['rx']['packets']
-        ret['vr1_tx_pkts'] = data[0]['stats64']['tx']['packets']
-    return ret
-
-def write_loss_info(dropped, inner_loss_info, outpath, filename):
-    # server ip: 101.1
-    # client ip 101.2
-    vl1_rx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "client", "iptables" ,"-L", "INPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
-
-    vl1_tx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "client", "iptables" ,"-L", "OUTPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
-
-    vr1_rx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "server", "iptables" ,"-L", "INPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
-
-    vr1_tx_pkts = int(subprocess.check_output(["ip", "netns", "exec", "server", "iptables" ,"-L", "OUTPUT", "-v"]).decode('ascii').splitlines()[-1].strip().split(" ")[0])
-
-    e2e_total = len(dropped)
-    e2e_arrived = len(list(filter(lambda x: not x, dropped)))
-    e2e_lost = len(list(filter(lambda x: x, dropped)))
-    e2e_loss_percentage = (e2e_lost / e2e_total) * 100.0
-
-    inner_lr_loss = 100 * (vl1_tx_pkts - vr1_rx_pkts) / vl1_tx_pkts
-    inner_rl_loss = 100 * (vr1_tx_pkts - vl1_rx_pkts) / vr1_tx_pkts
-    
-    prefix = "".join([ p.replace("_", "").capitalize() for p in outpath.parts ])
-    
-    with open(outpath / filename, 'w') as f:
-        f.write(
-            f"""\\newcommand\\Outer{prefix}Total{{{e2e_total}}}
-\\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}
-\\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}
-\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}
-\\newcommand\\Vl{prefix}Rx{{{vl1_rx_pkts}}}
-\\newcommand\\Vl{prefix}Tx{{{vl1_tx_pkts}}}
-\\newcommand\\Vr{prefix}Rx{{{vr1_rx_pkts}}}
-\\newcommand\\Vr{prefix}Tx{{{vr1_tx_pkts}}}
-\\newcommand\\Inner{prefix}LrLoss{{{inner_lr_loss:.2f}}}
-\\newcommand\\Inner{prefix}RlLoss{{{inner_rl_loss:.2f}}}
-""")
-            
             
 class Experiment:
     def __init__(self, outpath, dut, logging, *pathconfigs):
@@ -379,10 +332,11 @@ class Experiment:
     def run(self, runtime=float("inf")):
 
         print("Add iptable rules for vl1 and vr1 interfaces")
-        os.system("ip netns exec client iptables -A INPUT -i vl1")
-        os.system("ip netns exec client iptables -A OUTPUT -o vl1")
-        os.system("ip netns exec server iptables -A INPUT -i vr1")
-        os.system("ip netns exec server iptables -A OUTPUT -o vr1")
+        for segment, impairment in self.pathconfigs:
+            os.system(f"ip netns exec client iptables -A INPUT -i vl{segment}")
+            os.system(f"ip netns exec client iptables -A OUTPUT -o vl{segment}")
+            os.system(f"ip netns exec server iptables -A INPUT -i vr{segment}")
+            os.system(f"ip netns exec server iptables -A OUTPUT -o vr{segment}")
 
         if self.dut == DuT.wireguard:
             print(f"Setting up wireguard server")
@@ -490,10 +444,81 @@ class Experiment:
         write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
         
         print("Writing loss info to file")
-        inner_loss_info = parse_inner_loss_info(self.outpath)
-        write_loss_info(dropped, inner_loss_info, self.outpath, "loss_info.tex")
+        inner_loss_info = self.parse_inner_loss_info(self.outpath)
+        self.write_loss_info(dropped, inner_loss_info, self.outpath, "loss_info.tex")
         
+    def write_loss_info(self, dropped, inner_loss_info, outpath, filename):
+        e2e_total = len(dropped)
+        e2e_arrived = len(list(filter(lambda x: not x, dropped)))
+        e2e_lost = len(list(filter(lambda x: x, dropped)))
+        e2e_loss_percentage = (e2e_lost / e2e_total) * 100.0
 
+        prefix = "".join([ p.replace("_", "").capitalize() for p in outpath.parts ])
+
+        out = f"\\newcommand\\Outer{prefix}Total{{{e2e_total}}}\n"
+        out += f"\\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}\n"
+        out += f"\\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}\n"
+        out += f"\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}\n"
+
+        pkts = {
+            'rx': {
+                'l': {},
+                'r': {}
+            },
+            'tx': {
+                'l': {},
+                'r': {},
+            },
+        }
+
+        loss = {'lr': {}, 'rl': {}}
+
+        for segment, impairment in self.pathconfigs:
+            pkts['rx']['l'][segment] = iptables_get_packet_count("client", "INPUT", f"vl{segment}")
+            pkts['tx']['l'][segment] = iptables_get_packet_count("client", "OUTPUT", f"vl{segment}")
+            pkts['rx']['r'][segment] = iptables_get_packet_count("server", "INPUT", f"vr{segment}")
+            pkts['tx']['r'][segment] = iptables_get_packet_count("server", "OUTPUT", f"vr{segment}")
+
+            loss['lr'][segment] = 100 * (pkts['tx']['l'][segment] - pkts['rx']['r'][segment]) / pkts['tx']['l'][segment]
+            loss['rl'][segment] = 100 * (pkts['tx']['r'][segment] - pkts['rx']['l'][segment]) / pkts['tx']['r'][segment]
+
+
+            out += f"\\newcommand\\Vl{segment}{prefix}Rx{{{pkts['rx']['l'][segment]}}}\n"
+            out += f"\\newcommand\\Vr{segment}{prefix}Rx{{{pkts['rx']['r'][segment]}}}\n"
+            out += f"\\newcommand\\Vl{segment}{prefix}Tx{{{pkts['tx']['l'][segment]}}}\n"
+            out += f"\\newcommand\\Vr{segment}{prefix}Tx{{{pkts['tx']['r'][segment]}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Lr{segment}Loss{{{loss['lr'][segment]:.2f}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Rl{segment}Loss{{{loss['rl'][segment]:.2f}}}\n"
+
+        with open(outpath / filename, 'w') as f:
+            f.write(out)
+
+    def parse_inner_loss_info(self, outpath):
+        ret = {}
+        with open(outpath / "vl1_stats.js") as jsonfile:
+            data = json.load(jsonfile)
+            ret['vl1_rx_pkts'] = data[0]['stats64']['rx']['packets']
+            ret['vl1_tx_pkts'] = data[0]['stats64']['tx']['packets']
+        with open(outpath / "vr1_stats.js") as jsonfile:
+            data = json.load(jsonfile)
+            ret['vr1_rx_pkts'] = data[0]['stats64']['rx']['packets']
+            ret['vr1_tx_pkts'] = data[0]['stats64']['tx']['packets']
+        return ret
+
+def iptables_get_packet_count(namespace, chain, interface):
+    return int(
+        next(
+            filter(
+                lambda line: interface in line,
+                subprocess.check_output(
+                    ["ip", "netns", "exec", namespace, "iptables" ,"-L", chain, "-v"])
+                .decode('ascii')
+                .splitlines()
+            )
+        ).strip().split(" ")[0]
+    )
+
+            
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
     parser.add_argument('outpath')
