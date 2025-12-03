@@ -453,7 +453,7 @@ class Experiment:
         e2e_lost = len(list(filter(lambda x: x, dropped)))
         e2e_loss_percentage = (e2e_lost / e2e_total) * 100.0
 
-        prefix = "".join([ p.replace("_", "").capitalize() for p in outpath.parts ])
+        prefix = "".join([ p.replace("_", "").replace("-", "").capitalize() for p in outpath.parts ])
 
         out = f"\\newcommand\\Outer{prefix}Total{{{e2e_total}}}\n"
         out += f"\\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}\n"
