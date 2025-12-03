@@ -45,13 +45,13 @@ class PathImpairments(IntEnum):
     def netem_config(self):
         match self:
             case PathImpairments.normal:
-                return "delay 15ms limit 50000"
+                return "delay 15ms limit 5000"
             case PathImpairments.bottleneck:
-                return "delay 15ms rate 1mbit limit 50000"
+                return "delay 15ms rate 1mbit limit 5000"
             case PathImpairments.random_loss:
-                return "delay 15ms loss random 1% limit 50000"
+                return "delay 15ms loss random 1% limit 5000"
             case PathImpairments.burst_loss:
-                return "delay 15ms loss gemodel 0.5% 25% 95% 0.5% limit 50000"
+                return "delay 15ms loss gemodel 0.5% 25% 95% 0.5% limit 5000"
             case PathImpairments.high_delay:
                 return "delay 30ms limit 50000"
 
