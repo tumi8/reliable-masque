@@ -6,3 +6,4 @@
 .direnv
 
 results/
+paper/__pycache__
