@@ -482,13 +482,14 @@ class Experiment:
             loss['lr'][segment] = 100 * (pkts['tx']['l'][segment] - pkts['rx']['r'][segment]) / pkts['tx']['l'][segment]
             loss['rl'][segment] = 100 * (pkts['tx']['r'][segment] - pkts['rx']['l'][segment]) / pkts['tx']['r'][segment]
 
-
-            out += f"\\newcommand\\Vl{segment}{prefix}Rx{{{pkts['rx']['l'][segment]}}}\n"
-            out += f"\\newcommand\\Vr{segment}{prefix}Rx{{{pkts['rx']['r'][segment]}}}\n"
-            out += f"\\newcommand\\Vl{segment}{prefix}Tx{{{pkts['tx']['l'][segment]}}}\n"
-            out += f"\\newcommand\\Vr{segment}{prefix}Tx{{{pkts['tx']['r'][segment]}}}\n"
-            out += f"\\newcommand\\Inner{prefix}Lr{segment}Loss{{{loss['lr'][segment]:.2f}}}\n"
-            out += f"\\newcommand\\Inner{prefix}Rl{segment}Loss{{{loss['rl'][segment]:.2f}}}\n"
+            segment_name = segment.name.replace("_", "")
+            
+            out += f"\\newcommand\\Vl{segment_name}{prefix}Rx{{{pkts['rx']['l'][segment]}}}\n"
+            out += f"\\newcommand\\Vr{segment_name}{prefix}Rx{{{pkts['rx']['r'][segment]}}}\n"
+            out += f"\\newcommand\\Vl{segment_name}{prefix}Tx{{{pkts['tx']['l'][segment]}}}\n"
+            out += f"\\newcommand\\Vr{segment_name}{prefix}Tx{{{pkts['tx']['r'][segment]}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Lr{segment_name}Loss{{{loss['lr'][segment]:.2f}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Loss{{{loss['rl'][segment]:.2f}}}\n"
 
         with open(outpath / filename, 'w') as f:
             f.write(out)
