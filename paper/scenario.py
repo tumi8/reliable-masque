@@ -21,27 +21,27 @@ if __name__ == "__main__":
         case "none":
             duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
             path_segments = [PathSegment.first_direct]
-            impairments = [ [pi] for pi in PathImpairments ]
+            impairments = [ [pi] for pi in PathImpairments if pi.testcase]
         case "retransmissions":
             duts = [DuT.openvpn_tcp, DuT.streams]
             path_segments = [PathSegment.first_direct]
-            impairments = [ [pi] for pi in PathImpairments ]
+            impairments = [ [pi] for pi in PathImpairments if pi.testcase ]
         case "fec":
             duts = [DuT.fec]
             path_segments = [PathSegment.first_direct]
-            impairments = [ [pi] for pi in PathImpairments ]
+            impairments = [ [pi] for pi in PathImpairments if pi.testcase]
         case "multipath":
             duts = [DuT.multipath]
             path_segments = [PathSegment.first_direct, PathSegment.second_direct]
-            impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments ]
+            impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments if pi.testcase ]
         case "diversity":
             duts = [DuT.masque_paths]
             path_segments = list(PathSegment) #all
-            impairments = [ [PathImpairments.high_delay, # direct 1
-                             PathImpairments.high_delay, # direct 2
-                             PathImpairments.normal, # masque 1
-                             PathImpairments.high_delay, # masque 2
-                             PathImpairments.normal, # masque_server
+            impairments = [ [PathImpairments.high_delay, # p1
+                             PathImpairments.high_delay, # p2
+                             PathImpairments.masque, # p3
+                             PathImpairments.normal, # p4
+                             PathImpairments.masque, # p5
                              ]]
         case _:
             raise ValueError("unsupported argument")
@@ -57,7 +57,7 @@ if __name__ == "__main__":
     steps = ["create", "run", "postprocess", "destroy"]
     if args.step:
         steps = [args.step]
-
+        
     print(f"Running steps {steps}")
 
     for dut in duts:

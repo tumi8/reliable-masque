@@ -8,7 +8,7 @@ import contextlib
 import atexit
 import time
 import signal
-from enum import IntEnum, auto
+from enum import IntEnum, auto, Enum
 import pathlib
 import os
 import json
@@ -40,21 +40,26 @@ class PathImpairments(IntEnum):
     random_loss = auto()
     burst_loss = auto()
     high_delay = auto()
+    masque = auto ()
 
+    @property
+    def testcase(self):
+        return self is not PathImpairments.masque
     @property
     def netem_config(self):
         match self:
             case PathImpairments.normal:
-                return "delay 15ms limit 5000"
+                return "delay 15ms limit 500"
             case PathImpairments.bottleneck:
-                return "delay 15ms rate 1mbit limit 5000"
+                return "delay 15ms rate 1mbit limit 500"
             case PathImpairments.random_loss:
-                return "delay 15ms loss random 1% limit 5000"
+                return "delay 15ms loss random 1% limit 500"
             case PathImpairments.burst_loss:
-                return "delay 15ms loss gemodel 0.5% 25% 95% 0.5% limit 5000"
+                return "delay 15ms loss gemodel 0.5% 25% 95% 0.5% limit 500"
             case PathImpairments.high_delay:
-                return "delay 30ms limit 50000"
-
+                return "delay 30ms limit 1000"
+            case PathImpairments.masque:
+                return "delay 5ms limit 250"
 
 def terminate(proc_pid):
     try:
@@ -181,8 +186,29 @@ class Experiment:
                 self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --initial-max-paths 2 --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --listen 192.168.102.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
                 self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- --initial-max-paths 2 -a 192.168.101.2:0 -a 192.168.102.2:0 -s https://192.168.101.1:10443 -s https://192.168.102.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
             
-            case _:
-                raise ValueError("not yet implemented")
+            case DuT.masque_paths:
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- "\
+                    "--initial-max-paths 3 --cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
+                    "--listen 192.168.101.1:10443 "\
+                    "--listen 192.168.102.1:10443 "\
+                    "--listen 192.168.105.1:10443 "\
+                    "--ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+
+                self.masque_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- "\
+                    "--initial-max-paths 2 --cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
+                    "--listen 192.168.103.1:10443 --listen 192.168.104.1:10443 "\
+                    "> {self.outpath}/udp_server_out 2> {self.outpath}/udp_server_err"
+
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- "\
+                    "--initial-max-paths 4 "\
+                    "-a 192.168.101.2:0 -a 192.168.102.2:0 "\
+                    "-s https://192.168.101.1:10443 "\
+                    "-s https://192.168.102.1:10443 "\
+                    "-s https://192.168.105.1:10443 "\
+                    "-p 192.168.103.1:0 -p 192.168.104.1:0 "\
+                    "--proxy-to https://192.168.103.1:10443 --proxy-to https://192.168.104.1:10443 "\
+                    "connect-ip 192.168.200.2 --detach "\
+                    "> {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
 
     def destroy_network(self):
         try:
@@ -315,16 +341,21 @@ class Experiment:
             print("Killing client and server")
             terminate(self.client_handle.pid)
             time.sleep(1)
+            
+            if self.masque_handle:
+                print("Killing masque server")
+                terminate(self.masque_handle.pid)
+
             terminate(self.server_handle.pid)
             print("Exited")
 
         print("Waiting so that all packets can arrive")
         time.sleep(1)
-        print("Writing device stats for segment 1 left")
-        os.system(f"ip netns exec client ip -s -s -j link show dev vl1 > {self.outpath}/vl1_stats.js")
+        # print("Writing device stats for segment 1 left")
+        # os.system(f"ip netns exec client ip -s -s -j link show dev vl1 > {self.outpath}/vl1_stats.js")
 
-        print("Writing device stats for segment 1 right")
-        os.system(f"ip netns exec server ip -s -s -j link show dev vr1 > {self.outpath}/vr1_stats.js")
+        # print("Writing device stats for segment 1 right")
+        # os.system(f"ip netns exec server ip -s -s -j link show dev vr1 > {self.outpath}/vr1_stats.js")
 
         self.running = False
 
@@ -357,6 +388,12 @@ class Experiment:
             os.system("ip netns exec client ip link set up dev tun_client")
 
         else:
+            if self.masque_command:
+                print(f"Starting masque relay {self.masque_command}")
+                self.masque_handle = subprocess.Popen(
+                    self.masque_command,
+                    shell=True)
+                
             print(f"Starting server {self.server_command}")
             self.server_handle = subprocess.Popen(
                 self.server_command,
@@ -413,6 +450,10 @@ class Experiment:
                 if self.client_handle.poll() is not None:
                     print("Client terminated")
                     break
+                if self.masque_command and self.masque_handle.poll() is not None:
+                    print("Masque terminated")
+                    break
+
             if time.time() - start_time > runtime:
                 self.shutdown()
                 return
