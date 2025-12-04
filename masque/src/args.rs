@@ -99,13 +99,17 @@ impl From<QuicAwareModeArg> for QuicAwareInfo {
 
 #[derive(Parser, Debug, Clone)]
 pub struct ClientArgs {
-    #[arg(short, long)]
+    #[arg(long)]
+    /// A list of local proxy socket addresses to bind to
+    pub proxies_src: Vec<SocketAddr>,
+    
+    #[arg(short, long)]    
     /// A list of connect udp proxies to use
-    pub proxies: Vec<Url>,
+    pub proxies_dst: Vec<SocketAddr>,
 
     #[arg(long)]
     /// List where these proxies should connect to
-    pub proxy_to: Vec<SocketAddr>,
+    pub udp_proxy_to: Option<SocketAddr>,
 
     #[arg(short, long)]
     /// A list of server addresses to use

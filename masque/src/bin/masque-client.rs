@@ -186,35 +186,31 @@ async fn actual_main() {
 
     let mut main_proxy_addr = None;
     let mut proxy_socket = None;
-    let mut proxy_target = None;
     
     // create inner things
-    if !args.proxies.is_empty() {
+    if !args.proxies_src.is_empty() && !args.proxies_dst.is_empty() && args.udp_proxy_to.is_some() {
 	let mut proxy_sockets = Sockets::new();
 	let mut proxy_paths = Vec::new();
 
-	for (i, ((client_address, proxy_url), proxy_to)) in args.addresses.iter()
-	    .zip(args.proxies.iter())
-	    .zip(args.proxy_to.iter())
-	    .enumerate()
-	{
-	    let proxy_address = first_socket_addr(proxy_url);
+	for (i, (proxy_src, proxy_dst)) in args.proxies_src.iter().zip(args.proxies_dst.iter()).enumerate() {
 	    let is_initial = if i == 0 {
-		main_proxy_addr = Some(proxy_address);
-		proxy_target = Some(*proxy_to);
+		main_proxy_addr = Some(*proxy_dst);
 		true
 	    } else {
 		false
 	    };
 
+	    // sockets with local address, e.g. 192.168.103.2:0 and 192.168.104.2:0
+	    // remote address: 192.168.103.1:10443 and 192.168.104.1:10443
 	    proxy_sockets
-		.insert(*client_address,
-			Box::new(create_socket(*client_address, proxy_address, is_initial).await));
-	    
+		.insert(*proxy_src,
+			Box::new(create_socket(*proxy_src, *proxy_dst, is_initial).await));
+
+	    // src/dst same as above
 	    proxy_paths
 		.push(Path {
-		    source: *client_address,
-		    dest: proxy_target.unwrap(),
+		    source: *proxy_src,
+		    dest: *proxy_dst,
 		    active: is_initial,
 		    path_id: None,
 		    is_layered: false,
@@ -229,12 +225,13 @@ async fn actual_main() {
 	    .await;
 	
 	// connect udp
+	// connect to 192.168.105.1:10443
 	proxy_socket= Some(
 	    proxy_sender.connect_udp(
 		proxy_cid,
 		format!(".well-known/masque/udp/{}/{}",
-			proxy_target.unwrap().ip(),
-			proxy_target.unwrap().port(),),
+			args.udp_proxy_to.unwrap().ip(),
+			args.udp_proxy_to.unwrap().port(),),
 		masque::tasks::QuicAwareInfo::Proxying(QuicAwareProxyingMode::Disabled))
 		.await
 		.unwrap());
@@ -282,7 +279,7 @@ async fn actual_main() {
 	    paths
 		.push(Path {
 		    source: proxy_source,
-		    dest: proxy_target.unwrap(), // address of masque server
+		    dest: args.udp_proxy_to.unwrap(), // address of masque server
 		    active: false,
 		    path_id: None,
 		    is_layered: true,

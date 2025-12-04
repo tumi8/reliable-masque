@@ -192,23 +192,22 @@ class Experiment:
                     "--listen 192.168.101.1:10443 "\
                     "--listen 192.168.102.1:10443 "\
                     "--listen 192.168.105.1:10443 "\
-                    "--ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                    f"--ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
 
-                self.masque_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- "\
+                self.masque_command = f"{masque_prefix}ip netns exec masque cargo run --bin masque-server -- "\
                     "--initial-max-paths 2 --cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
                     "--listen 192.168.103.1:10443 --listen 192.168.104.1:10443 "\
-                    "> {self.outpath}/udp_server_out 2> {self.outpath}/udp_server_err"
+                    f"> {self.outpath}/udp_server_out 2> {self.outpath}/udp_server_err"
 
                 self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- "\
-                    "--initial-max-paths 4 "\
+                    "--initial-max-paths 2 "\
                     "-a 192.168.101.2:0 -a 192.168.102.2:0 "\
-                    "-s https://192.168.101.1:10443 "\
-                    "-s https://192.168.102.1:10443 "\
-                    "-s https://192.168.105.1:10443 "\
-                    "-p 192.168.103.1:0 -p 192.168.104.1:0 "\
-                    "--proxy-to https://192.168.103.1:10443 --proxy-to https://192.168.104.1:10443 "\
+                    "-s https://192.168.101.1:10443 -s https://192.168.102.1:10443 "\
+                    "--proxies-src 192.168.103.2:0 --proxies-src 192.168.104.2:0 "\
+                    "--proxies-dst 192.168.103.1:10443 --proxies-dst 192.168.104.1:10443 "\
+                    "--udp-proxy-to 192.168.105.1:10443 " \
                     "connect-ip 192.168.200.2 --detach "\
-                    "> {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                    f"> {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
 
     def destroy_network(self):
         try:
@@ -362,8 +361,8 @@ class Experiment:
             
     def run(self, runtime=float("inf")):
 
-        print("Add iptable rules for vl1 and vr1 interfaces")
         for segment, impairment in self.pathconfigs:
+            print(f"Add iptable rules for vl{segment} and vr{segment} interfaces")
             os.system(f"ip netns exec client iptables -A INPUT -i vl{segment}")
             os.system(f"ip netns exec client iptables -A OUTPUT -o vl{segment}")
             os.system(f"ip netns exec server iptables -A INPUT -i vr{segment}")
