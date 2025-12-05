@@ -372,18 +372,21 @@ impl ServerHandler {
                 )
                 .is_some()
             {
+		info!("initiated connect udp");
                 return;
             }
             if self
                 .setup_connect_ip(&pseudo_headers, stream_id, client, self.use_capsules)
                 .is_some()
             {
+		info!("initiated connect ip");
                 return;
             }
 	    if self
 		.setup_connect_ethernet(&pseudo_headers, stream_id, client, self.use_capsules)
 		.is_some()
 	    {
+		info!("initiated connect ethernet");
 		return;
 	    }
         }
@@ -427,6 +430,7 @@ impl ServerHandler {
         client: &mut Http3Connection,
     ) -> Option<()> {
         let socket_addr = Self::find_connect_udp_target(pseudo_headers)?;
+	trace!("Found connect-udp target {}", socket_addr);
         let mut response_headers = positive_capsule_response();
         if !matches!(
             quic_aware_proxying,
@@ -443,6 +447,7 @@ impl ServerHandler {
         }
         Self::confirm_capsule_request(stream_id, response_headers, client);
         let context = self.peer_contexts.get_mut(&client.conn_id)?;
+	trace!("Found peer context for connect-udp");
         context.capsule_sessions.insert(
             stream_id,
             Box::new(ConnectUdpServerSession::new(
@@ -567,6 +572,7 @@ impl ServerHandler {
         if !(pseudo_headers.is_method("CONNECT") &&
             pseudo_headers.is_protocol("connect-udp"))
         {
+	    info!("no connect but connect-udp provided, ignoring");
             return None;
         }
         let url = format!(
@@ -576,10 +582,12 @@ impl ServerHandler {
             pseudo_headers.path.as_ref()?
         );
         let url = Url::parse(&url).unwrap();
+	trace!("url is {}", {url.clone()});
         let mut segments = url.path_segments()?;
         if [segments.next()?, segments.next()?, segments.next()?] !=
             [".well-known", "masque", "udp"]
         {
+	    info!("Segments do not match for connect-udp");
             return None;
         }
         // segments

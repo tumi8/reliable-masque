@@ -229,7 +229,7 @@ async fn actual_main() {
 	proxy_socket= Some(
 	    proxy_sender.connect_udp(
 		proxy_cid,
-		format!(".well-known/masque/udp/{}/{}",
+		format!("/.well-known/masque/udp/{}/{}",
 			args.udp_proxy_to.unwrap().ip(),
 			args.udp_proxy_to.unwrap().port(),),
 		masque::tasks::QuicAwareInfo::Proxying(QuicAwareProxyingMode::Disabled))

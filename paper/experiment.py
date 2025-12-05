@@ -188,7 +188,9 @@ class Experiment:
             
             case DuT.masque_paths:
                 self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- "\
-                    "--initial-max-paths 3 --cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
+                    "--initial-max-paths 3 "\
+                    "--active-connection-id-limit 3 "\
+                    "--cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
                     "--listen 192.168.101.1:10443 "\
                     "--listen 192.168.102.1:10443 "\
                     "--listen 192.168.105.1:10443 "\
@@ -201,6 +203,7 @@ class Experiment:
 
                 self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- "\
                     "--initial-max-paths 3 "\
+                    "--active-connection-id-limit 3 "\
                     "-a 192.168.101.2:0 -a 192.168.102.2:0 "\
                     "-s https://192.168.101.1:10443 -s https://192.168.102.1:10443 "\
                     "--proxies-src 192.168.103.2:0 --proxies-src 192.168.104.2:0 "\

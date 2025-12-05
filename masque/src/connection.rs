@@ -318,7 +318,7 @@ impl ConnectionManager {
 		for local_addr in self.sockets.keys() {
 		    trace!("Checking if a path on local addr {local_addr} should be probed");
 		    // no paths associated yet with this local addr, so let's try to probe
-		    if conn.paths_iter(*local_addr).count() == 0 && conn.available_dcids() > 0  && self.server.is_none() {
+		    if conn.paths_iter(*local_addr).count() == 0 && conn.available_dcids() > 0 && self.server.is_none() {
 			trace!("Yes, let's probe");
 			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
 			let new_path = self.paths.iter_mut().find(|path| !path.active).expect("One path must be available");
