@@ -83,6 +83,7 @@ impl From<args::ServerArgs> for ServerFields {
 //     multipath_seen_cids: HashSet<ConnectionIdentifier>,
 // }
 
+#[derive(Debug)]
 pub struct Path {
     pub source: SocketAddr,
     pub dest: SocketAddr,
@@ -121,6 +122,7 @@ impl ConnectionManager {
 	// client: Option<ClientFields>,
 	event_handler: Box<dyn Http3EventHandler>,
     ) -> Self {
+	info!("Starting new connection with paths {:?}", paths);
         let mut quic_config = config.get_quic_config();
         let h3_config = config.get_h3_config();
         // if pacing {
@@ -176,8 +178,9 @@ impl ConnectionManager {
     // TODO: do i want to always non block the connection if i can not send?
     // because as long as i can not send, processing incoming packets or adding
     // requests to the send queue is not relevant.
-    fn try_send_to(socket: &mut Box<dyn Socket + Send>, _from: SocketAddr, buf: &[u8], to: SocketAddr) -> Option<usize> {
+    fn try_send_to(socket: &mut Box<dyn Socket + Send>, from: SocketAddr, buf: &[u8], to: SocketAddr) -> Option<usize> {
 	// let socket = self.sockets.get_mut(&from).expect("Local address must exist");
+	trace!("Sending {} bytes from {} to {}", buf.len(), from, to);
         match socket.try_send(buf, to) {
             Ok(v) => Some(v),
             Err(e) => {
@@ -321,7 +324,7 @@ impl ConnectionManager {
 		    if conn.paths_iter(*local_addr).count() == 0 && conn.available_dcids() > 0 && self.server.is_none() {
 			trace!("Yes, let's probe");
 			let new_path_id = conn.next_available_path_id().expect("Path ID must be available");
-			let new_path = self.paths.iter_mut().find(|path| !path.active).expect("One path must be available");
+			let new_path = self.paths.iter_mut().find(|path| !path.active && path.source == *local_addr).expect("One path must be available");
 			
 			match conn.probe_path(new_path_id, *local_addr, new_path.dest) {
 			    Ok((path_id, _cid)) => {

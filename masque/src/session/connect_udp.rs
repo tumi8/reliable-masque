@@ -136,7 +136,7 @@ impl ConnectUdpClientSession {
                 StreamIdentifier::new(context.peer.conn_id.clone(), stream_id),
                 mode.into(),
                 initialization_receiver,
-		true,
+		false,
             ))
             .ok();
 

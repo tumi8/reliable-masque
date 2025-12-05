@@ -45,6 +45,7 @@ impl HttpQuicConfigProvider for CommonArgs {
 
         // *CAUTION*: this should not be set to `false` in production!!!
         config.verify_peer(false);
+	config.discover_pmtu(true);
         config.set_max_idle_timeout(self.idle_timeout);
         config.set_max_recv_udp_payload_size(MAX_DATAGRAM_SIZE);
 	//config.set_ack_delay_exponent(2);
