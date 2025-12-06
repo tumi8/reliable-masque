@@ -37,6 +37,9 @@ pub struct CommonArgs {
     #[arg(long, default_value = "false")]
     /// Use Stream capsules instead of H3 datagrams
     pub capsules: bool,
+
+    #[arg(long)]
+    pub layered: bool,
 }
 
 impl HttpQuicConfigProvider for CommonArgs {
@@ -64,6 +67,12 @@ impl HttpQuicConfigProvider for CommonArgs {
 	config.set_active_connection_id_limit(self.active_connection_id_limit);
         config.set_initial_max_path_id(self.initial_max_paths);
 	config.set_cc_algorithm_name("bbr").unwrap();
+
+	if self.layered {
+	    config.set_max_send_udp_payload_size(MAX_DATAGRAM_SIZE - 50);
+	    config.set_max_recv_udp_payload_size(MAX_DATAGRAM_SIZE - 50);
+	}
+
         config
     }
 
@@ -130,6 +139,7 @@ pub struct ClientArgs {
     /// Common arguments to configure QUIC. Used for server and client.
     #[command(flatten)]
     pub common_args: CommonArgs,
+
 }
 
 #[derive(Subcommand, Debug, Clone)]

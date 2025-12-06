@@ -186,7 +186,7 @@ async fn actual_main() {
 
     let mut main_proxy_addr = None;
     let mut proxy_socket = None;
-    
+
     // create inner things
     if !args.proxies_src.is_empty() && !args.proxies_dst.is_empty() && args.udp_proxy_to.is_some() {
 	let mut proxy_sockets = Sockets::new();
@@ -242,7 +242,12 @@ async fn actual_main() {
     let mut sockets = Sockets::new();
     let mut paths = Vec::new();
     let mut main_server_addr = None;
+
+    let mut outer_args = args.clone();
+    outer_args.common_args.layered = true;
+
     // Create middle things
+    
     assert_eq!(args.addresses.len(), args.server_addresses.len());
     for (i, (client_address, server_url)) in args.addresses.iter()
 	.zip(args.server_addresses.iter())
@@ -292,7 +297,7 @@ async fn actual_main() {
     
     let (conn_id, mut task_sender, _join_handle) =
 	connect_h3(sockets, paths, main_server_addr.unwrap(),
-		   &args, args.common_args.capsules)
+		   &outer_args, args.common_args.capsules)
 	.await;
 
     // let base_socket = match args.addresses.is_empty() {

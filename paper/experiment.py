@@ -194,6 +194,7 @@ class Experiment:
                     "--listen 192.168.101.1:10443 "\
                     "--listen 192.168.102.1:10443 "\
                     "--listen 192.168.105.1:10443 "\
+                    "--layered "\
                     f"--ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
 
                 self.masque_command = f"{masque_prefix}ip netns exec masque cargo run --bin masque-server -- "\

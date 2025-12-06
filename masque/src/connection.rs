@@ -415,7 +415,7 @@ impl ConnectionManager {
                     },
 		};
 
-		debug!("got {} bytes", len);
+		debug!("got {} bytes from {} to {}", len, from, local_addr);
 
 		let pkt_buf = &mut buf[..len];
 
@@ -985,11 +985,11 @@ impl Http3Connection {
                 },
 
                 quiche::PathEvent::ReusedSourceConnectionId(_cid_seq, _old, _new) => {
-                    info!("");
+                    info!("Reused Source connedtion id");
                 },
 
                 quiche::PathEvent::PeerMigrated(_local_addr, _peer_addr) => {
-                    info!("");
+                    info!("Peer migrated!");
                 },
 
                 quiche::PathEvent::PeerPathStatus(addr, path_status) => {
