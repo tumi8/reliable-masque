@@ -34,6 +34,22 @@ class PathSegment(IntEnum):
     second_masque = auto()
     masque_server = auto()
 
+    @property
+    def ns_left(self):
+        match self:
+            case PathSegment.first_direct | PathSegment.second_direct | PathSegment.first_masque | PathSegment.second_masque:
+                return "client"
+            case PathSegment.masque_server:
+                return "masque"
+
+    @property
+    def ns_right(self):
+        match self:
+            case PathSegment.first_direct | PathSegment.second_direct | PathSegment.masque_server:
+                return "server"
+            case PathSegment.first_masque | PathSegment.second_masque:
+                return "masque"
+
 class PathImpairments(IntEnum):
     normal = auto()
     bottleneck = auto()
@@ -354,23 +370,17 @@ class Experiment:
 
         print("Waiting so that all packets can arrive")
         time.sleep(1)
-        # print("Writing device stats for segment 1 left")
-        # os.system(f"ip netns exec client ip -s -s -j link show dev vl1 > {self.outpath}/vl1_stats.js")
-
-        # print("Writing device stats for segment 1 right")
-        # os.system(f"ip netns exec server ip -s -s -j link show dev vr1 > {self.outpath}/vr1_stats.js")
 
         self.running = False
-
             
     def run(self, runtime=float("inf")):
 
         for segment, impairment in self.pathconfigs:
             print(f"Add iptable rules for vl{segment} and vr{segment} interfaces")
-            os.system(f"ip netns exec client iptables -A INPUT -i vl{segment}")
-            os.system(f"ip netns exec client iptables -A OUTPUT -o vl{segment}")
-            os.system(f"ip netns exec server iptables -A INPUT -i vr{segment}")
-            os.system(f"ip netns exec server iptables -A OUTPUT -o vr{segment}")
+            os.system(f"ip netns exec {segment.ns_left} iptables -A INPUT -i vl{segment}")
+            os.system(f"ip netns exec {segment.ns_left} iptables -A OUTPUT -o vl{segment}")
+            os.system(f"ip netns exec {segment.ns_right} iptables -A INPUT -i vr{segment}")
+            os.system(f"ip netns exec {segment.ns_right} iptables -A OUTPUT -o vr{segment}")
 
         if self.dut == DuT.wireguard:
             print(f"Setting up wireguard server")
@@ -488,10 +498,9 @@ class Experiment:
         write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
         
         print("Writing loss info to file")
-        inner_loss_info = self.parse_inner_loss_info(self.outpath)
-        self.write_loss_info(dropped, inner_loss_info, self.outpath, "loss_info.tex")
+        self.write_loss_info(dropped, self.outpath, "loss_info.tex")
         
-    def write_loss_info(self, dropped, inner_loss_info, outpath, filename):
+    def write_loss_info(self, dropped, outpath, filename):
         e2e_total = len(dropped)
         e2e_arrived = len(list(filter(lambda x: not x, dropped)))
         e2e_lost = len(list(filter(lambda x: x, dropped)))
@@ -502,7 +511,7 @@ class Experiment:
         out = f"\\newcommand\\Outer{prefix}Total{{{e2e_total}}}\n"
         out += f"\\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}\n"
         out += f"\\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}\n"
-        out += f"\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}\n"
+        out += f"\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}\n\n"
 
         pkts = {
             'rx': {
@@ -518,13 +527,19 @@ class Experiment:
         loss = {'lr': {}, 'rl': {}}
 
         for segment, impairment in self.pathconfigs:
-            pkts['rx']['l'][segment] = iptables_get_packet_count("client", "INPUT", f"vl{segment}")
-            pkts['tx']['l'][segment] = iptables_get_packet_count("client", "OUTPUT", f"vl{segment}")
-            pkts['rx']['r'][segment] = iptables_get_packet_count("server", "INPUT", f"vr{segment}")
-            pkts['tx']['r'][segment] = iptables_get_packet_count("server", "OUTPUT", f"vr{segment}")
+            pkts['rx']['l'][segment] = iptables_get_packet_count(segment.ns_left, "INPUT", f"vl{segment}")
+            pkts['tx']['l'][segment] = iptables_get_packet_count(segment.ns_left, "OUTPUT", f"vl{segment}")
+            pkts['rx']['r'][segment] = iptables_get_packet_count(segment.ns_right, "INPUT", f"vr{segment}")
+            pkts['tx']['r'][segment] = iptables_get_packet_count(segment.ns_right, "OUTPUT", f"vr{segment}")
 
-            loss['lr'][segment] = 100 * (pkts['tx']['l'][segment] - pkts['rx']['r'][segment]) / pkts['tx']['l'][segment]
-            loss['rl'][segment] = 100 * (pkts['tx']['r'][segment] - pkts['rx']['l'][segment]) / pkts['tx']['r'][segment]
+            try:
+                loss['lr'][segment] = 100 * (pkts['tx']['l'][segment] - pkts['rx']['r'][segment]) / pkts['tx']['l'][segment]
+            except ZeroDivisionError:
+                loss['lr'][segment] = 0
+            try: 
+                loss['rl'][segment] = 100 * (pkts['tx']['r'][segment] - pkts['rx']['l'][segment]) / pkts['tx']['r'][segment]
+            except ZeroDivisionError:
+                loss['rl'][segment] = 0
 
             segment_name = segment.name.replace("_", "")
             
@@ -533,22 +548,10 @@ class Experiment:
             out += f"\\newcommand\\Vl{segment_name}{prefix}Tx{{{pkts['tx']['l'][segment]}}}\n"
             out += f"\\newcommand\\Vr{segment_name}{prefix}Tx{{{pkts['tx']['r'][segment]}}}\n"
             out += f"\\newcommand\\Inner{prefix}Lr{segment_name}Loss{{{loss['lr'][segment]:.2f}}}\n"
-            out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Loss{{{loss['rl'][segment]:.2f}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Loss{{{loss['rl'][segment]:.2f}}}\n\n"
 
         with open(outpath / filename, 'w') as f:
             f.write(out)
-
-    def parse_inner_loss_info(self, outpath):
-        ret = {}
-        with open(outpath / "vl1_stats.js") as jsonfile:
-            data = json.load(jsonfile)
-            ret['vl1_rx_pkts'] = data[0]['stats64']['rx']['packets']
-            ret['vl1_tx_pkts'] = data[0]['stats64']['tx']['packets']
-        with open(outpath / "vr1_stats.js") as jsonfile:
-            data = json.load(jsonfile)
-            ret['vr1_rx_pkts'] = data[0]['stats64']['rx']['packets']
-            ret['vr1_tx_pkts'] = data[0]['stats64']['tx']['packets']
-        return ret
 
 def iptables_get_packet_count(namespace, chain, interface):
     return int(
