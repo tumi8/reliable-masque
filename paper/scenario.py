@@ -13,6 +13,7 @@ if __name__ == "__main__":
     parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
     parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
     parser.add_argument("--logging", action="store_true")
+    parser.add_argument('-r', '--release', action='store_true')
     
     args = parser.parse_args()
     logging = args.logging
@@ -38,7 +39,7 @@ if __name__ == "__main__":
             duts = [DuT.masque_paths]
             path_segments = list(PathSegment) #all
             impairments = [ [PathImpairments.high_delay, # p1
-                             PathImpairments.high_delay, # p2
+                             PathImpairments.normal, # p2
                              PathImpairments.masque, # p3
                              PathImpairments.normal, # p4
                              PathImpairments.masque, # p5
@@ -73,6 +74,7 @@ if __name__ == "__main__":
             e = Experiment(outpath,
                            dut,
                            logging,
+                           args.release,
                            pathconfigs)
 
             for step in steps:

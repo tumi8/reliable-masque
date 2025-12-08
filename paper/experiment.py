@@ -65,17 +65,17 @@ class PathImpairments(IntEnum):
     def netem_config(self):
         match self:
             case PathImpairments.normal:
-                return "delay 15ms limit 500"
+                return "delay 20ms limit 150"
             case PathImpairments.bottleneck:
-                return "delay 15ms rate 1mbit limit 500"
+                return "delay 20ms rate 1mbit limit 150"
             case PathImpairments.random_loss:
-                return "delay 15ms loss random 1% limit 500"
+                return "delay 20ms loss random 1% limit 150"
             case PathImpairments.burst_loss:
-                return "delay 15ms loss gemodel 0.5% 25% 95% 0.5% limit 500"
+                return "delay 20ms loss gemodel 0.5% 25% 95% 0.5% limit 150"
             case PathImpairments.high_delay:
-                return "delay 30ms limit 1000"
+                return "delay 40ms limit 500"
             case PathImpairments.masque:
-                return "delay 5ms limit 250"
+                return "delay 5ms limit 100"
 
 def terminate(proc_pid):
     try:
@@ -160,7 +160,7 @@ def write_hdr_csv(hdr_data, path):
 
             
 class Experiment:
-    def __init__(self, outpath, dut, logging, *pathconfigs):
+    def __init__(self, outpath, dut, logging, release, *pathconfigs):
         self.running = True
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs}")
 
@@ -176,14 +176,19 @@ class Experiment:
         else:
             masque_prefix = ""
 
+        if release:
+            release_flag = "-r "
+        else:
+            release_flag = ""
+
         match self.dut:
             case DuT.wireguard:
                 pass
                 
             case DuT.openvpn_udp:
                 # set MTU?
-                self.server_command = f"ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --topology subnet --ifconfig 192.168.200.1 255.255.255.0 --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"ip netns exec client openvpn --dev tun_client  --remote 192.168.101.1 1194 udp --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --topology subnet --ifconfig 192.168.200.1 255.255.255.0 --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client openvpn --dev tun_client  --remote 192.168.101.1 1194 udp --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.openvpn_tcp:
                 # set MTU?
@@ -191,19 +196,19 @@ class Experiment:
                 self.client_command = f"ip netns exec client openvpn --proto tcp-client --dev tun_client --remote 192.168.101.1 1194 tcp-client --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.datagrams:
-                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- -a 192.168.101.2:0 -s https://192.168.101.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run {release_flag} --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run {release_flag} --bin masque-client -- -a 192.168.101.2:0 -s https://192.168.101.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
                 
             case DuT.streams:
-                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 --capsules > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- -a 192.168.101.2:0 -s https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run {release_flag} --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 --capsules > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run {release_flag} --bin masque-client -- -a 192.168.101.2:0 -s https://192.168.101.1:10443 --capsules connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
 
             case DuT.multipath:
-                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- --initial-max-paths 2 --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --listen 192.168.102.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
-                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- --initial-max-paths 2 -a 192.168.101.2:0 -a 192.168.102.2:0 -s https://192.168.101.1:10443 -s https://192.168.102.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run {release_flag} --bin masque-server -- --initial-max-paths 2 --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --listen 192.168.102.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run {release_flag} --bin masque-client -- --initial-max-paths 2 -a 192.168.101.2:0 -a 192.168.102.2:0 -s https://192.168.101.1:10443 -s https://192.168.102.1:10443 connect-ip 192.168.200.2 --detach > {self.outpath}/masque_client_out 2> {self.outpath}/masque_client_err"
             
             case DuT.masque_paths:
-                self.server_command = f"{masque_prefix}ip netns exec server cargo run --bin masque-server -- "\
+                self.server_command = f"{masque_prefix}ip netns exec server cargo run {release_flag} --bin masque-server -- "\
                     "--initial-max-paths 3 "\
                     "--active-connection-id-limit 3 "\
                     "--cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
@@ -213,12 +218,12 @@ class Experiment:
                     "--layered "\
                     f"--ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"
 
-                self.masque_command = f"{masque_prefix}ip netns exec masque cargo run --bin masque-server -- "\
+                self.masque_command = f"{masque_prefix}ip netns exec masque cargo run {release_flag} --bin masque-server -- "\
                     "--initial-max-paths 2 --cert quiche/examples/cert.crt --key quiche/examples/cert.key "\
                     "--listen 192.168.103.1:10443 --listen 192.168.104.1:10443 "\
                     f"> {self.outpath}/udp_server_out 2> {self.outpath}/udp_server_err"
 
-                self.client_command = f"{masque_prefix}ip netns exec client cargo run --bin masque-client -- "\
+                self.client_command = f"{masque_prefix}ip netns exec client cargo run {release_flag} --bin masque-client -- "\
                     "--initial-max-paths 3 "\
                     "--active-connection-id-limit 3 "\
                     "-a 192.168.101.2:0 -a 192.168.102.2:0 "\
