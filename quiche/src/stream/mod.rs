@@ -669,6 +669,9 @@ pub struct Stream {
     pub incremental: bool,
 
     pub priority_key: Arc<StreamPriorityKey>,
+
+    /// Whether the stream needs FEC protection
+    pub fec: bool,
 }
 
 impl Stream {
@@ -691,6 +694,7 @@ impl Stream {
             urgency: priority_key.urgency,
             incremental: priority_key.incremental,
             priority_key,
+	    fec: false,
         }
     }
 

@@ -393,6 +393,8 @@ use qlog::events::quic::RecoveryEventType;
 #[cfg(feature = "qlog")]
 use qlog::events::quic::TransportEventType;
 #[cfg(feature = "qlog")]
+use qlog::events::quic::FecEventType;
+#[cfg(feature = "qlog")]
 use qlog::events::DataRecipient;
 #[cfg(feature = "qlog")]
 use qlog::events::Event;
@@ -418,8 +420,11 @@ use std::str::FromStr;
 
 use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::colections::HashMap;
 
 use smallvec::SmallVec;
+
+use crate::fec::{Tetrys, Symbol, SymbolKind, ReliabilityLevel, EncodingStats, DecodingStats};
 
 /// The current QUIC wire version.
 pub const PROTOCOL_VERSION: u32 = PROTOCOL_VERSION_V1;
@@ -1422,6 +1427,15 @@ impl Config {
     pub fn enable_track_unknown_transport_parameters(&mut self, size: usize) {
         self.track_unknown_transport_params = Some(size);
     }
+
+    /// Sets the `enable_fec` transport parameter, negotiating the usage
+    /// of the FEC extension
+    ///
+    /// The default value is `false`. 
+    pub fn set_fec(&mut self, v: bool) {
+	self.local_transport_params.enable_fec = v;
+    }
+
 }
 
 /// A QUIC connection.
@@ -1652,6 +1666,12 @@ pub struct Connection {
     /// Whether, in multipath, if we reinject all frames directly on other paths
     /// once a path is in PTO.
     reinject_all_on_pto: bool,
+
+    /// Indicates wether fec was negotiated in this connection
+    fec_enabled: bool,
+
+    /// State of the FEC
+    fec: HashMap<u64, Tetrys>,
 }
 
 /// Creates a new server-side connection.
@@ -1878,6 +1898,14 @@ const QLOG_METRICS: EventType =
 #[cfg(feature = "qlog")]
 const QLOG_CONNECTION_CLOSED: EventType =
     EventType::ConnectivityEventType(ConnectivityEventType::ConnectionClosed);
+
+#[cfg(feature = "qlog")]
+const QLOG_FEC_ENCODER: EventType =
+    EventType::FecEventType(FecEventType::EncoderMetricsUpdated);
+
+#[cfg(feature = "qlog")]
+const QLOG_FEC_DECODER: EventType =
+    EventType::FecEventType(FecEventType::DecoderMetricsUpdated);
 
 #[cfg(feature = "qlog")]
 struct QlogInfo {
@@ -3110,7 +3138,20 @@ impl Connection {
 
         // Process packet payload.
         while payload.cap() > 0 {
-            let frame = frame::Frame::from_bytes(&mut payload, hdr.ty)?;
+	    trace!("{} Processing payload from bytes {} left", self.trace_id, payload.cap());
+	    let mut outer_frame = None;
+	    let frame;
+	    // in the case of embedded frames, e.g., SourceSymbol, the buffer will only be advanced to the embedded frame (e.g. using peek_bytes)
+            let frame_temp = frame::Frame::from_bytes(&mut payload, hdr.ty)?;
+	    if matches!(frame_temp, frame::Frame::SourceSymbol{..}) {
+		trace!("{} is a SourceSymbol frame, also creating embedded frame, remaining cap {}", self.trace_id, payload.cap());
+		outer_frame = Some(frame_temp);
+		// process embedded frame
+		frame = frame::Frame::from_bytes(&mut payload, hdr.ty)?;
+		trace!("{} remaining cap in payload: {}", self.trace_id, payload.cap());
+	    } else {
+		frame = frame_temp;
+	    }
 
             qlog_with_type!(QLOG_PACKET_RX, self.qlog, _q, {
                 qlog_frames.push(frame.to_qlog());
@@ -3124,13 +3165,65 @@ impl Connection {
                 probing = false;
             }
 
+	    if outer_frame.is_some() {
+		trace!("{} Processing outer SourceSymbol frame", self.trace_id);
+		if let Err(e) = self.process_frame(outer_frame.unwrap(), &hdr, recv_pid, epoch, now)
+		{
+		    trace!("{} Frame processing error {:?} while processing outer frame", self.trace_id, e);
+                    frame_processing_err = Some(e);
+                    break;
+		}
+	    }
+	    trace!("Processing Frame {:?}", frame);
+
+
             if let Err(e) =
                 self.process_frame(frame, &hdr, recv_pid, recv_npid, epoch, now)
             {
+		trace!("{} Frame processing error {:?} while processing", self.trace_id, e);
                 frame_processing_err = Some(e);
                 break;
             }
         }
+
+	// Try to restore frames using FEC
+	let mut restored = Vec::new();
+	for (fec_id, tetrys) in self.fec.iter_mut() {
+	    let mut decoded = tetrys.decoder.try_decode();
+	    if !decoded.is_empty() {
+		qlog_with_type!(QLOG_FEC_DECODER, self.qlog, q, {
+		    q.add_event_data_with_instant(tetrys.decoder.qlog_event(*fec_id), now).ok();
+		});
+	    }
+	    restored.append(&mut decoded);
+	}
+	// Process restored frames
+	for restored_symbol in restored {
+	    let mut restored_octet = octets::Octets::with_slice(restored_symbol.as_slice());
+	    let frame = frame::Frame::from_bytes(
+		&mut restored_octet,
+		packet::Type::Short)?;
+	    
+	    qlog_with_type!(QLOG_PACKET_RX, self.qlog, _q, {
+                qlog_frames.push(frame.to_qlog());
+	    });
+
+	    if frame.ack_eliciting() {
+                ack_elicited = true;
+	    }
+
+	    if !frame.probing() {
+                probing = false;
+	    }
+	    trace!("{} Processing restored Frame {:?}", self.trace_id, frame);
+	    // header, recv_pid, epoch, now is not really critical (so far only source symbols are protected)
+	    if let Err(e) = self.process_frame(frame, &hdr, recv_pid, epoch, now)
+	    {
+		trace!("Frame processing error while restoring");
+                frame_processing_err = Some(e);
+                break;
+	    }
+	}
 
         qlog_with_type!(QLOG_PACKET_RX, self.qlog, q, {
             let packet_size = b.len();
@@ -3804,6 +3897,7 @@ impl Connection {
         &mut self, out: &mut [u8], send_pid: InternalPathId,
         send_npid: path::NetworkPathId, has_initial: bool, now: time::Instant,
     ) -> Result<(packet::Type, usize)> {
+	trace!("{} Trying to send something", &self.trace_id,);
         if out.is_empty() {
             return Err(Error::BufferTooShort);
         }
@@ -3858,6 +3952,12 @@ impl Connection {
                         fin,
                     } => {
                         let stream = match self.streams.get_mut(stream_id) {
+			    // Do not retransmit lost fec protected stream frames
+			    Some(v) if v.fec => {
+				trace!("StreamHeader detected as lost, but relying on FEC for recovery");
+				continue
+			    },
+
                             Some(v) => v,
 
                             None => continue,
@@ -3971,6 +4071,31 @@ impl Connection {
                             .ok();
                     },
 
+		    // Inform FEC about detected symbol loss
+                    frame::Frame::SourceSymbol {fec_session, sid, .. } | frame::Frame::SourceSymbolHeader { fec_session, sid, .. } => {
+			trace!("Informing encoder of fec session {fec_session} about loss of Source Symbol {sid}");
+			match self.fec.get_mut(&fec_session) {
+			    Some(tetrys) => {
+				tetrys.encoder.on_detected_source_symbol_loss(sid);
+				qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+				    q.add_event_data_with_instant(tetrys.encoder.qlog_event(fec_session), now).ok();
+				})},
+			    None => warn!("Detected loss of unknown fec session {fec_session}"),
+			}
+		    },
+
+		    frame::Frame::Repair { fec_session, smallest_sid, highest_sid, .. }  => {
+			trace!("Informing encoder of fec session {fec_session} about loss of Repair Symbol {smallest_sid} - {highest_sid}");
+			match self.fec.get_mut(&fec_session) {
+			    Some(tetrys) => {
+				tetrys.encoder.on_detected_repair_symbol_loss();
+				qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+				    q.add_event_data_with_instant(tetrys.encoder.qlog_event(fec_session), now).ok();
+				})},
+			    None => warn!("Detected loss of unknown fec session {fec_session}"),
+			}
+		    },
+		    
                     _ => (),
                 }
             }
@@ -4157,6 +4282,9 @@ impl Connection {
             path.recovery.cwnd_available().saturating_sub(overhead);
 
         let left_before_packing_ack_frame = left;
+	
+	// When we send ACK or ACKMP frame we also send SymbolACK frame if required
+	let mut add_symbol_ack_frame = false;
 
         // Create ACK frame.
         //
@@ -4238,6 +4366,7 @@ impl Connection {
                 {
                     pns.ack_elicited = false;
                     wrote_ack_mp = true;
+		    add_symbol_ack_frame = true;
                 }
             }
             if wrote_ack_mp {
@@ -4291,6 +4420,7 @@ impl Connection {
                             } else {
                                 pns.ack_elicited = false;
                             }
+			    add_symbol_ack_frame = true;
                         }
                     }
                 }
@@ -4303,6 +4433,16 @@ impl Connection {
             // Bytes consumed by ACK frames.
             cwnd_available.saturating_sub(left_before_packing_ack_frame - left),
         );
+
+	// SymbolAck
+	if add_symbol_ack_frame && pkt_type == packet::Type::Short {
+	    for (fec_session, tetrys) in self.fec.iter_mut() {
+		let next_source_symbol = tetrys.decoder.get_ack();
+		let lower_bound = tetrys.encoder.get_lower_bound();
+		let frame = frame::Frame::SymbolAck { fec_session: *fec_session, next_source_symbol, lower_bound };
+		push_frame_to_pkt!(b, frames, frame, left);
+	    }
+	}
 
         let mut challenge_data = None;
 
@@ -4703,6 +4843,9 @@ impl Connection {
             }
         }
 
+
+	// TODO: this is ugly
+	let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;
         let (path, network_path) = paths.get_both_mut(send_pid, send_npid)?;
 
         // Create CONNECTION_CLOSE frame. Try to send this only on the active

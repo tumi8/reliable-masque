@@ -50,6 +50,8 @@ pub enum EventType {
 
     RecoveryEventType(RecoveryEventType),
 
+    FecEventType(FecEventType),
+
     Http3EventType(Http3EventType),
 
     QpackEventType(QpackEventType),
@@ -302,6 +304,11 @@ impl From<EventType> for EventImportance {
             EventType::QpackEventType(QpackEventType::InstructionParsed) =>
                 EventImportance::Base,
 
+	    EventType::FecEventType(FecEventType::DecoderMetricsUpdated) =>
+		EventImportance::Base,
+	    EventType::FecEventType(FecEventType::EncoderMetricsUpdated) =>
+		EventImportance::Base,
+
             _ => unimplemented!(),
         }
     }
@@ -323,6 +330,8 @@ pub enum EventCategory {
     Http,
     Qpack,
 
+    Fec,
+    
     Error,
     Warning,
     Info,
@@ -340,6 +349,7 @@ impl std::fmt::Display for EventCategory {
             EventCategory::Recovery => "recovery",
             EventCategory::Http => "http",
             EventCategory::Qpack => "qpack",
+	    EventCategory::Fec => "fec", 
             EventCategory::Error => "error",
             EventCategory::Warning => "warning",
             EventCategory::Info => "info",
@@ -361,6 +371,7 @@ impl From<EventType> for EventCategory {
             EventType::RecoveryEventType(_) => EventCategory::Recovery,
             EventType::Http3EventType(_) => EventCategory::Http,
             EventType::QpackEventType(_) => EventCategory::Qpack,
+	    EventType::FecEventType(_) => EventCategory::Fec,
 
             _ => unimplemented!(),
         }
@@ -457,6 +468,15 @@ impl From<&EventData> for EventType {
                     RecoveryEventType::MarkedForRetransmit,
                 ),
 
+	    EventData::DecoderMetricsUpdated { .. } =>
+		EventType::FecEventType(
+		    FecEventType::DecoderMetricsUpdated,
+		),
+	    EventData::EncoderMetricsUpdated { .. } =>
+		EventType::FecEventType(
+		    FecEventType::EncoderMetricsUpdated,
+		),
+	    
             EventData::H3ParametersSet { .. } =>
                 EventType::Http3EventType(Http3EventType::ParametersSet),
             EventData::H3ParametersRestored { .. } =>
@@ -606,6 +626,12 @@ pub enum EventData {
 
     #[serde(rename = "recovery:metrics_updated")]
     MetricsUpdated(quic::MetricsUpdated),
+
+    #[serde(rename = "fec:decoder_metrics_updated")]
+    DecoderMetricsUpdated(quic::DecoderMetricsUpdated),
+
+    #[serde(rename = "fec:encoder_metrics_updated")]
+    EncoderMetricsUpdated(quic::EncoderMetricsUpdated),
 
     #[serde(rename = "recovery:congestion_state_updated")]
     CongestionStateUpdated(quic::CongestionStateUpdated),

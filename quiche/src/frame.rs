@@ -233,6 +233,49 @@ pub enum Frame {
         path_id: u64,
         next_seq_num: u64,
     },
+
+    Repair {
+	fec_session: u64,
+	smallest_sid: u64,
+	highest_sid: u64,
+	seed: u64,
+	len: u64,
+	data: Vec<u8>,
+    },
+
+    RepairHeader {
+	fec_session: u64,
+	smallest_sid: u64,
+	highest_sid: u64,
+	seed: u64,
+	len: u64,
+    },
+    
+    SourceSymbolHeader {
+	fec_session: u64,
+	sid: u64,
+	length: u64
+    },
+    
+    SourceSymbol {
+	fec_session: u64,
+	sid: u64,
+	length: u64,
+	fec_protected_payload: Vec<u8>,
+    },
+
+    SymbolAck {
+	fec_session: u64,
+	next_source_symbol: u64,
+	lower_bound: u64,
+    },
+
+    FECWindow{
+	fec_session: u64,
+	fec_window_epoch: u64,
+	fec_window_size: u64,
+    },
+    
 }
 
 impl Frame {
@@ -437,6 +480,56 @@ impl Frame {
                 path_id: b.get_varint()?,
                 next_seq_num: b.get_varint()?,
             },
+	    
+	    0x32a80fec => {
+		let fec_session = b.get_varint()?;
+		let smallest_sid = b.get_varint()?;
+		let highest_sid = b.get_varint()?;
+		let seed = b.get_varint()?;
+		let len = b.get_varint()?;
+		let data = Vec::from(b.get_bytes(len as usize)?.buf());
+		trace!("Parsing repair symbol fec_session {fec_session}, smallest sid {smallest_sid}, highest sid {highest_sid}, len {len}");
+		Frame::Repair {
+		    fec_session,
+		    smallest_sid,
+		    highest_sid,
+		    seed,
+		    len,
+		    data,
+		}
+	    },
+
+	    0x32a80fec55 => {
+		let fec_session = b.get_varint()?;
+		let sid = b.get_varint()?;
+		let length = b.get_varint()?;
+		trace!("Creating SourceSymbol SID {sid} LENGTH {length}, Offset {}, b cap {}", b.off(), b.cap());
+		let fec_protected_payload =  Vec::from(b.peek_bytes(length as usize)?.buf());
+		Frame::SourceSymbol {
+		    fec_session,
+		    sid,
+		    length,
+		    fec_protected_payload,
+		}
+	    }
+
+	    0x32a80fecac => {
+		let fec_session = b.get_varint()?;
+		let next_source_symbol = b.get_varint()?;
+		let lower_bound = b.get_varint()?;
+		trace!("Decoded SymbolAck {next_source_symbol} lower bound {lower_bound}");
+		Frame::SymbolAck {
+		    fec_session,
+		    next_source_symbol,
+		    lower_bound,
+		}
+	    },
+
+	    0x32a80fecc0 => Frame::FECWindow {
+		fec_session: b.get_varint()?,
+		fec_window_epoch: b.get_varint()?,
+		fec_window_size: b.get_varint()?,
+	    },	    
 
             _ => return Err(Error::InvalidFrame),
         };
@@ -770,6 +863,68 @@ impl Frame {
                 b.put_varint(*path_id)?;
                 b.put_varint(*next_sequence_number)?;
             },
+
+	    Frame::Repair {
+		fec_session,
+		smallest_sid,
+		highest_sid,
+		seed,
+		len,
+		data
+	    } => {
+		trace!("Writing RepairSymbol to bytes, smallest sid {}, highest sid {}, len {}",
+		       *smallest_sid, *highest_sid, *len);
+		b.put_varint(0x32a80fec)?;
+		b.put_varint(*fec_session)?;
+		b.put_varint(*smallest_sid)?;
+		b.put_varint(*highest_sid)?;
+		b.put_varint(*seed)?;
+		b.put_varint(*len)?;
+		b.put_bytes(data.as_ref())?;
+	    },
+
+	    Frame::RepairHeader {
+		..
+	    } => {
+		unreachable!();
+	    },
+
+	    Frame::SourceSymbolHeader {
+		..
+	    } => {},
+	    
+	    Frame::SourceSymbol {
+		fec_session,
+		sid,
+		length,
+		fec_protected_payload
+	    } => {
+		encode_source_symbol_header(*fec_session, *sid, (*length) as usize, b)?;
+		b.put_bytes(fec_protected_payload.as_ref())?;
+	    },
+
+	    Frame::SymbolAck {
+		fec_session,
+		next_source_symbol,
+		lower_bound,
+	    } => {
+		trace!("Writing SymbolAck fec_session {fec_session}: {next_source_symbol}, lower bound: {lower_bound}");
+		b.put_varint(0x32a80fecac)?;
+		b.put_varint(*fec_session)?;
+		b.put_varint(*next_source_symbol)?;
+		b.put_varint(*lower_bound)?;
+	    },
+
+	    Frame::FECWindow {
+		fec_session,
+		fec_window_epoch,
+		fec_window_size,
+	    } => {
+		b.put_varint(0x32a80fecc0)?;
+		b.put_varint(*fec_session)?;
+		b.put_varint(*fec_window_epoch)?;
+		b.put_varint(*fec_window_size)?;
+	    },
         }
 
         Ok(before - b.cap())
@@ -1030,6 +1185,88 @@ impl Frame {
                 octets::varint_len(*path_id) + // path_id
                 octets::varint_len(*next_seq_num) // next_seq_num
             },
+
+	    Frame::Repair {
+		fec_session,
+		smallest_sid,
+		highest_sid,
+		seed,
+		len,
+		data,
+		
+	    } => {
+		4 + // frame type
+		    octets::varint_len(*fec_session) +
+		    octets::varint_len(*smallest_sid) + 
+		    octets::varint_len(*highest_sid) +
+		    octets::varint_len(*seed) +
+		    octets::varint_len(*len) +		
+		    data.len() // data
+	    },
+
+	    Frame::RepairHeader {
+		fec_session,
+		smallest_sid,
+		highest_sid,
+		seed,
+		len
+	    } => {
+		4 +
+		    octets::varint_len(*fec_session) +
+		    octets::varint_len(*smallest_sid) + 
+		    octets::varint_len(*highest_sid) +
+		    octets::varint_len(*seed) +
+		    octets::varint_len(*len)
+	    },
+
+	    Frame::SourceSymbolHeader {
+		fec_session,
+		sid,
+		length: _
+	    } => {
+		8 + //frame type
+		    octets::varint_len(*fec_session) +
+		    octets::varint_len(*sid) +
+		    2// + //length always 2 byte encoded
+		    //*length as usize)))
+	    },
+		
+
+	    Frame::SourceSymbol {
+		fec_session,
+		sid,
+		length,
+		fec_protected_payload: _,
+	    } => {
+		8 + // frame type
+		    octets::varint_len(*fec_session) + 
+		    octets::varint_len(*sid) +
+		    2 + //always 2 byte varint
+		    *length as usize //+
+//		    fec_protected_payload.len()
+	    },
+
+	    Frame::SymbolAck {
+		fec_session,
+		next_source_symbol,
+		lower_bound,
+	    } => {
+		4 + // frame type
+		    octets::varint_len(*fec_session) +
+		    octets::varint_len(*next_source_symbol) +
+		    octets::varint_len(*lower_bound)
+	    },
+
+	    Frame::FECWindow {
+		fec_session,
+		fec_window_epoch,
+		fec_window_size,
+	    } => {
+		4 + // frame type
+		    octets::varint_len(*fec_session) +
+		    octets::varint_len(*fec_window_epoch) +
+		    octets::varint_len(*fec_window_size)
+	    }
         }
     }
 
@@ -1038,10 +1275,11 @@ impl Frame {
         !matches!(
             self,
             Frame::Padding { .. } |
-                Frame::ACK { .. } |
-                Frame::ApplicationClose { .. } |
-                Frame::ConnectionClose { .. } |
-                Frame::PathAck { .. }
+            Frame::ACK { .. } |
+            Frame::ApplicationClose { .. } |
+            Frame::ConnectionClose { .. } |
+            Frame::PathAck { .. }
+	    Frame::SymbolAck { .. }
         )
     }
 
@@ -1344,6 +1582,73 @@ impl Frame {
                 path_id: *path_id,
                 next_sequence_number: *next_seq_num,
             },
+
+	    Frame::Repair {
+		fec_session,
+		smallest_sid,
+		highest_sid,
+		seed,
+		len,
+		data,
+	    } => QuicFrame::Repair {
+		fec_session: *fec_session,
+		smallest_sid: *smallest_sid,
+		highest_sid: *highest_sid,
+		seed: *seed,
+		len: *len
+	    },
+
+	    Frame::RepairHeader {
+		fec_session,
+		smallest_sid,
+		highest_sid,
+		seed,
+		len,
+	    } => QuicFrame::RepairHeader {
+		fec_session: *fec_session,
+		smallest_sid: *smallest_sid,
+		highest_sid: *highest_sid,
+		seed: *seed,
+		len: *len
+	    },
+	    
+	    Frame::SourceSymbolHeader {
+		fec_session,
+		sid,
+		length,
+	    } => QuicFrame::SourceSymbol {
+		fec_session: *fec_session,
+		sid: *sid,
+		len: *length
+	    },
+
+	    Frame::SourceSymbol {
+		fec_session,
+		sid,
+		length,
+		fec_protected_payload,
+	    } => QuicFrame::SourceSymbol {
+		fec_session: *fec_session,
+		sid: *sid,
+		len: *length
+	    },
+
+	    Frame::SymbolAck {
+		fec_session,
+		next_source_symbol,
+		lower_bound,
+	    } => QuicFrame::SymbolAck {
+		fec_session: *fec_session,
+		next_source_symbol: *next_source_symbol,
+		lower_bound: *lower_bound
+	    },
+	    
+	    _ => QuicFrame::Unknown{
+	     	raw_frame_type: 0,
+		frame_type_value: None,
+		raw: None
+	    },
+
         }
     }
 }
@@ -1577,6 +1882,61 @@ impl std::fmt::Debug for Frame {
             } => {
                 write!(f, "PATH_CIDS_BLOCKED path_id={path_id} next_seq_num={next_seq_num}")?;
             },
+
+	    Frame::Repair {
+		fec_session,
+		smallest_sid: _,
+		highest_sid: _,
+		seed: _,
+		len: _,
+		data,
+	    } => {
+		write!(f, "REPAIR fec_session={} len={}", fec_session, data.len())?;
+	    },
+
+	    Frame::RepairHeader {
+		fec_session,
+		smallest_sid: _,
+		highest_sid: _,
+		seed: _,
+		len,
+	    } => {
+		write!(f, "REPAIR fec_session={} len={}", fec_session, len)?;
+	    },
+
+
+	    Frame::SourceSymbolHeader {
+		fec_session,
+		sid,
+		length
+	    } => {
+		write!(f, "SourceSymbolHeader fec_session={fec_session} sid={sid}, length={length}")?;
+	    },
+	    
+	    Frame::SourceSymbol {
+		fec_session,
+		sid,
+		length,
+		fec_protected_payload: _,
+	    } => {
+		write!(f, "SourceSymbol fec_session={fec_session} sid={sid}, length={length}")?;
+	    },
+
+	    Frame::SymbolAck {
+		fec_session,
+		next_source_symbol,
+		lower_bound,		    
+	    } => {
+		write!(f, "SYMBOL ACK fec_session={fec_session} next_source_symbol={next_source_symbol}, lower_bound={lower_bound}")?;
+	    },
+
+	    Frame::FECWindow {
+		fec_session,
+		fec_window_epoch,
+		fec_window_size,
+	    } => {
+		write!(f, "FEC WINDOW fec_session={fec_session} fec_window_epoch={fec_window_epoch:x}, fec_window_size={fec_window_size:x}")?;
+	    },
         }
 
         Ok(())
@@ -1739,6 +2099,18 @@ pub fn encode_crypto_header(
     // Always encode length field as 2-byte varint.
     b.put_varint_with_len(length, 2)?;
 
+    Ok(())
+}
+
+pub fn encode_source_symbol_header(
+    fec_session: u64,
+    sid: u64, length: usize, b: &mut octets::OctetsMut 
+) -> Result<()> {
+    b.put_varint(0x32a80fec55)?;
+    b.put_varint(fec_session)?;
+    b.put_varint(sid)?;
+    // Always encode length field as 2-byte varint.
+    b.put_varint_with_len(length as u64, 2)?;
     Ok(())
 }
 

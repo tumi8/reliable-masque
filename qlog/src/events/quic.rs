@@ -313,6 +313,13 @@ pub enum RecoveryEventType {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
+pub enum FecEventType {
+    DecoderMetricsUpdated,
+    EncoderMetricsUpdated,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
 pub enum CongestionStateUpdatedTrigger {
     PersistentCongestion,
     Ecn,
@@ -381,6 +388,11 @@ pub enum QuicFrameTypeName {
     PathRetireConnectionId,
     MaxPathId,
     PathsBlocked,
+    Repair,
+    RepairHeader,
+    SourceSymbol,
+    SourceSymbolHeader,
+    SymbolAck,
     #[default]
     Unknown,
 }
@@ -569,6 +581,40 @@ pub enum QuicFrame {
     PathCidsBlocked {
         path_id: u64,
         next_sequence_number: u64,
+    },
+
+    Repair {
+	fec_session: u64,
+	smallest_sid: u64,
+	highest_sid: u64,
+	seed: u64,
+	len: u64,
+    },
+
+    RepairHeader {
+	fec_session: u64,
+	smallest_sid: u64,
+	highest_sid: u64,
+	seed: u64,
+	len: u64,
+    },
+
+    SourceSymbol {
+	fec_session: u64,
+	sid: u64,
+	len: u64,
+    },
+
+    SourceSymbolHeader {
+	fec_session: u64,
+	sid: u64,
+	len: u64,
+    },
+
+    SymbolAck {
+	fec_session: u64,
+	next_source_symbol: u64,
+	lower_bound: u64,
     },
 
     Unknown {
@@ -871,6 +917,31 @@ pub struct PacketLost {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 pub struct MarkedForRetransmit {
     pub frames: Vec<QuicFrame>,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct DecoderMetricsUpdated {
+    pub fec_id: u64,
+    pub recovered: u64,
+    pub rx_ss: u64,
+    pub rx_rs: u64,
+    pub window_ss: u64,
+    pub window_rs: u64,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct EncoderMetricsUpdated {
+    pub fec_id: u64,
+    pub app_limited: bool,
+    pub in_flight_rs: u64,
+    pub in_flight_ss: u64,
+    pub in_flight: u64,
+    pub tx_ss: u64,
+    pub tx_rs: u64,
+    pub tx_re_ss: u64,
+    pub left_for_loss_recovery: u64,
 }
 
 #[cfg(test)]
