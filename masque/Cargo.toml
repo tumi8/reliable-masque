@@ -35,7 +35,7 @@ boring = { version = "4.3" }
 libc = "0.2"
 #nix = "0"
 nix = { version = "=0.25.1", features = ["socket"] }
-tokio = { version = "1.24.1", features = [
+tokio = { version = "1.48.0", features = [
   "net",
   "sync",
   "time",
@@ -52,7 +52,7 @@ tokio-tun = "0.7"
 ip_network = "0.4.1"
 pnet = "0.33.0"
 parking_lot = "0.12.1"
-dhat = "0.3.2"
+#dhat = "0.3.2"
 bytes = { version = "1.4.0", features = ["serde"] }
 itertools = "0.10.5"
 hex = "0.4.3"

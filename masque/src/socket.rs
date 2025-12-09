@@ -159,7 +159,7 @@ impl Socket for LayeredSocket {
 
     fn try_send(&mut self, buf: &[u8], addr: SocketAddr) -> Result<usize> {
         self.target_addr = Some(addr);
-        debug!("sending layered datagram of length {}", buf.len());
+        debug!("sending layered datagram of length {} to {}", buf.len(), addr);
         let (response_sender, _) = tokio::sync::oneshot::channel();
         let task = ClientTask::CommonTask(CommonTask::SendDatagram {
             stream_id: self.stream_id.clone(),

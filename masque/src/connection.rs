@@ -650,6 +650,9 @@ impl ConnectionManager {
                         },
                     };
 
+		    trace!("Generated packet of {} bytes, trying to send on local socket {} from {} to {}",
+			    write, local, send_info.from, send_info.to);
+
 		    // lookup suitable socket to send this packet
 		    let socket = self.sockets.get_mut(&local).unwrap();
 		    
@@ -662,7 +665,7 @@ impl ConnectionManager {
                     {
                         break;
                     }
-                    trace!("{} sent on main socket ({} -> {})", quic_conn.trace_id(), local, send_info.to);
+                    trace!("{} sent on socket ({} -> {})", quic_conn.trace_id(), local, send_info.to);
                     debug!("{} written {} bytes", quic_conn.trace_id(), write);
 		}
 	    }

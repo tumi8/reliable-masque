@@ -163,14 +163,14 @@ impl GetRequestDataWriter for RequestWriter {
 
 // You need a second main function to use dhat. See
 // https://github.com/nnethercote/dhat-rs/issues/23
-fn main() {
-    #[cfg(feature = "dhat-heap")]
-    let _profiler = dhat::Profiler::new_heap();
-    actual_main();
-}
+// fn main() {
+//     #[cfg(feature = "dhat-heap")]
+//     let _profiler = dhat::Profiler::new_heap();
+//     actual_main();
+// }
 
-#[tokio::main]
-async fn actual_main() {
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
     env_logger::builder()
         .default_format_timestamp_nanos(true)
         .init();

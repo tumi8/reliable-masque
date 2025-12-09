@@ -38,6 +38,7 @@ impl<T: Eq + Hash + Debug + Clone> UdpForwarder<T> {
     }
 
     fn forward(&self, buf: &[u8], addr: &SocketAddr, socket: &UdpSocket) -> usize {
+	trace!("Forwarding datagram with len {} from {} to {}", buf.len(), socket.local_addr().unwrap(), addr);
         match (* socket).try_send_to(buf, *addr) {
             Ok(size) => size,
             Err(e) =>
