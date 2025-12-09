@@ -47,6 +47,14 @@
 	    openvpn
 	    wireguard-tools
 	    iptables
+
+	    #moeprlnc
+	    gnum4
+	    libtool
+	    autoconf
+	    autoconf-archive
+	    automake
+	    pkg-config
           ];
           buildInputs = with pkgs; [];
         in with pkgs;

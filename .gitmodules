@@ -6,3 +6,7 @@
 	path = hctr2
 	url = https://github.com/tumi8/hctr2-rs.git
 	branch = main
+[submodule "moeprlnc"]
+	path = moeprlnc
+	url = https://github.com/holzingk/moeprlnc.git
+	branch = michael
