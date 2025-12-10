@@ -40,6 +40,9 @@ pub struct CommonArgs {
 
     #[arg(long)]
     pub layered: bool,
+
+    #[arg(long, default_value = "false")]
+    pub fec: bool,
 }
 
 impl HttpQuicConfigProvider for CommonArgs {
@@ -67,6 +70,8 @@ impl HttpQuicConfigProvider for CommonArgs {
 	config.set_active_connection_id_limit(self.active_connection_id_limit);
         config.set_initial_max_path_id(self.initial_max_paths);
 	config.set_cc_algorithm_name("bbr").unwrap();
+
+	config.set_fec(self.fec);
 
 	if self.layered {
 	    config.set_max_send_udp_payload_size(MAX_DATAGRAM_SIZE - 50);
