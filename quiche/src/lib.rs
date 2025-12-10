@@ -4955,6 +4955,94 @@ impl Connection {
             }
         }
 
+	// Check streams that have no data, and inform FEC about potential app limited period
+	for writable_stream_id in self.streams.writable() {
+	    let writable_stream = self.streams.get(writable_stream_id).unwrap();
+	    
+	    // if there are no outstanding data
+	    if !writable_stream.send.ready() {
+		trace!("Stream {writable_stream_id} is flushed");
+		match self.fec.get_mut(&writable_stream_id) {
+		    Some(tetrys) => {
+			if tetrys.encoder.on_flushed() {
+			    qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+				q.add_event_data_with_instant(tetrys.encoder.qlog_event(writable_stream_id), now).ok();
+			    });
+			}
+		    },
+		    None => trace!("Stream is not a FEC stream, will not notify about being flushed"),
+		};
+	    }
+	}
+	
+	//  In case repair information can be sent, include it in the packet
+	trace!("Checking if repair symbols can be sent");
+	if (pkt_type == packet::Type::Short || pkt_type == packet::Type::ZeroRTT) &&
+	    !is_closing && path.active()
+	{
+	    for (fec_session, tetrys) in self.fec.iter_mut() {
+		if tetrys.encoder.should_send_retransmitted_ss() {
+		    if let Some((sid, ss_payload)) = tetrys.encoder.get_source_symbol_to_retransmit() {
+			let ss_frame = frame::Frame::SourceSymbol {
+			    fec_session: *fec_session,
+			    sid: sid,
+			    length: ss_payload.len() as u64,
+			    fec_protected_payload: ss_payload
+			};
+			if ss_frame.wire_len() < left && frames.len() < 2 {
+			    trace!("{} Pushing retransmitted source symbol, fec_session {fec_session}, sid {sid}",
+				   self.trace_id);
+			    if push_frame_to_pkt!(b, frames, ss_frame, left) {
+				ack_eliciting = true;
+				in_flight = true;
+				tetrys.encoder.put_retransmitted_source_symbol_in_flight(sid);
+				qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+				    q.add_event_data_with_instant(tetrys.encoder.qlog_event(*fec_session), now).ok();
+				});
+			    }
+			} else {
+			    trace!("{} Not enough space {left} left for this source symbol {}", self.trace_id, ss_frame.wire_len());
+			}
+		    } else {
+			trace!("no source symbol found, so it should already be available at receiver, e.g. via symbol ack");
+		    }
+		} else if tetrys.encoder.should_send_rs() {
+		    let rs = tetrys.encoder
+			.generate_repair_symbol()
+			.expect("If we should send, it must be able to generate");
+
+		    let len = tetrys.encoder.get_repair_symbol_len();
+		    let highest_sid = rs.get_largest_symbol_id();
+		    let repair_frame = frame::Frame::Repair {
+			fec_session: *fec_session,
+			smallest_sid: rs.get_smallest_symbol_id(),
+			highest_sid,
+			seed: rs.get_seed() as u64,
+			len: len as u64,
+			data: rs.get_payload_aligned_as_ref()[..len].to_vec(),
+		    };
+		    if repair_frame.wire_len() < left && frames.len() < 2 {
+			trace!("{} Pushing repair frame to packet: smallest_sid {}, highest_sid {}, seed {}, len {}",
+			       self.trace_id,
+			       rs.get_smallest_symbol_id(),
+			       rs.get_largest_symbol_id(),
+			       rs.get_seed() as u64,
+			       len);
+			if push_frame_to_pkt!(b, frames, repair_frame, left) {
+			    ack_eliciting = true;
+			    in_flight = true;
+			    tetrys.encoder.put_repair_symbol_in_flight(highest_sid);
+			    qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+				q.add_event_data_with_instant(tetrys.encoder.qlog_event(*fec_session), now).ok();
+			    });
+			}
+		    } else {
+			trace!("{} Not enough space {left} left for this repair symbol {}", self.trace_id, repair_frame.wire_len());
+		    }
+		}
+	    }
+	}
+
         // The preference of data-bearing frame to include in a packet
         // is managed by `self.emit_dgram`. However, whether any frames
         // can be sent depends on the state of their buffers. In the case
@@ -5054,9 +5142,16 @@ impl Connection {
             }
         }
 
+	let header_overhead = if self.fec_enabled {
+	    frame::MAX_STREAM_OVERHEAD + frame::MAX_REPAIR_SYMBOL_OVERHEAD
+	} else {
+	    frame::MAX_STREAM_OVERHEAD
+	};
+
+
         // Create a single STREAM frame for the first stream that is flushable.
         if (pkt_type == packet::Type::Short || pkt_type == packet::Type::ZeroRTT) &&
-            left > frame::MAX_STREAM_OVERHEAD &&
+	    left > header_overhead &&
             !is_closing &&
             path_active &&
             !dgram_emitted &&
@@ -5077,6 +5172,27 @@ impl Connection {
                     },
                 };
 
+		let mut next_sid = None;
+		if stream.fec {
+		    next_sid = Some(self.fec.entry(stream_id)
+				    .or_insert_with(||
+						    Tetrys::new(fec_payload_length)
+						    .unwrap())
+				    .encoder.get_next_sid());
+			//next_sid = Some(self.fec.get_mut(&stream_id).unwrap().encoder.get_next_sid());
+		}
+		
+		// In case of fec enabled stream, encode the stream frame inside source symbol frame
+		let fec_hdr_len = if stream.fec {
+		    8 + // frame type
+			// fec sessoin
+			octets::varint_len(stream_id) +
+			octets::varint_len(next_sid.unwrap()) +
+			2 // Always encode length field as 2-byte varint.
+		} else {
+		    0
+		};
+
                 let stream_off = stream.send.off_front();
 
                 // Encode the frame.
@@ -5093,35 +5209,54 @@ impl Connection {
                 // Finally we go back and encode the frame header with the now
                 // available information.
                 let hdr_off = b.off();
-                let hdr_len = 1 + // frame type
+                let stream_hdr_len = 1 + // frame type
                     octets::varint_len(stream_id) + // stream_id
                     octets::varint_len(stream_off) + // offset
                     2; // length, always encode as 2-byte varint
 
-                let max_len = match left.checked_sub(hdr_len) {
+		let max_repair_header_len = if self.fec_enabled {
+		    frame::MAX_REPAIR_SYMBOL_OVERHEAD
+		} else {
+		    0
+		};
+								  
+//		let additional_space = max_repair_header_len - stream_hdr_len;
+
+		let hdr_len = fec_hdr_len + stream_hdr_len;
+		    
+		trace!("fec_hdr_len {fec_hdr_len}, hdr_len {hdr_len}, hdr_off {hdr_off}");
+                let max_len = match left.checked_sub(hdr_len + max_repair_header_len) {
                     Some(v) => v,
                     None => {
-                        let priority_key = Arc::clone(&stream.priority_key);
-                        self.streams.remove_flushable(&priority_key);
-
-                        continue;
+                        // let priority_key = Arc::clone(&stream.priority_key);
+                        // self.streams.remove_flushable(&priority_key);
+                        // continue;
+			trace!("hdr_len {hdr_len} is too long");
+			// continue;
+                        break;
                     },
                 };
 
-                let (mut stream_hdr, mut stream_payload) =
+		
+                let (mut source_symbol_and_stream_hdr, mut stream_payload) =
                     b.split_at(hdr_off + hdr_len)?;
-
+		let (mut source_symbol_hdr, mut stream_hdr) =
+		    source_symbol_and_stream_hdr.split_at(hdr_off + fec_hdr_len)?;
+//		trace!("Max len would be {max_len}, reserving addition space {additional_space}");
                 // Write stream data into the packet buffer.
                 let (len, fin) =
-                    stream.send.emit(&mut stream_payload.as_mut()[..max_len])?;
-
+                    stream.send.emit(&mut stream_payload.as_mut()[..(max_len)])?;
                 // Encode the frame's header.
                 //
                 // Due to how `OctetsMut::split_at()` works, `stream_hdr` starts
                 // from the initial offset of `b` (rather than the current
                 // offset), so it needs to be advanced to the initial frame
                 // offset.
-                stream_hdr.skip(hdr_off)?;
+		source_symbol_hdr.skip(hdr_off)?;
+		if stream.fec {
+		    trace!("{} Encode source symbol header sid {}, length {}", self.trace_id, next_sid.unwrap(), stream_hdr_len + len);
+		    frame::encode_source_symbol_header(stream_id, next_sid.unwrap(), stream_hdr_len + len, &mut source_symbol_hdr)?;
+		}
 
                 frame::encode_stream_header(
                     stream_id,
@@ -5133,19 +5268,49 @@ impl Connection {
 
                 // Advance the packet buffer's offset.
                 b.skip(hdr_len + len)?;
+		trace!("Encoded Stream {stream_id}, offset: {stream_off}, len: {len}");
+		// Add to source symbols
+		if stream.fec {
+		    let tetrys = self.fec.get_mut(&stream_id).unwrap();
+		    tetrys
+			.encoder
+			.add_source_symbol(&b.as_ref()[fec_hdr_len..(fec_hdr_len + stream_hdr_len + len)])
+			.unwrap();
+		    if fin {
+			// this stream is flushed when a fin is sent
+			if tetrys.encoder.on_flushed() {
+			    qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+				q.add_event_data_with_instant(tetrys.encoder.qlog_event(stream_id), now).ok();
+			    });
+			}
+		    }
+		    qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+			q.add_event_data_with_instant(tetrys.encoder.qlog_event(stream_id), now).ok();
+		    });
+		}
 
-                let frame = frame::Frame::StreamHeader {
-                    stream_id,
-                    offset: stream_off,
-                    length: len,
-                    fin,
+		// Advance the packet buffer's offset.
+                b.skip(hdr_len + len)?;
+		
+		if stream.fec {
+		    let frame = frame::Frame::SourceSymbolHeader {
+			fec_session: stream_id,
+			sid: next_sid.unwrap(),
+			length: (stream_hdr_len + len) as u64
+		    };
+		    push_frame_to_pkt!(b, frames, frame, left);
+		}
+		let frame = frame::Frame::StreamHeader {
+		    stream_id,
+		    offset: stream_off,
+		    length: len,
+		    fin,
                 };
-
-                if push_frame_to_pkt!(b, frames, frame, left) {
-                    ack_eliciting = true;
-                    in_flight = true;
-                    has_data = true;
-                }
+		if push_frame_to_pkt!(b, frames, frame, left) {
+		    ack_eliciting = true;
+		    in_flight = true;
+		    has_data = true;
+		}
 
                 let priority_key = Arc::clone(&stream.priority_key);
                 // If the stream is no longer flushable, remove it from the queue
@@ -5181,6 +5346,8 @@ impl Connection {
             left >= 1 &&
             !is_closing
         {
+	    trace!("Adding PING frame due to ack_elicit_required {ack_elicit_required}, path.needs_ack_eliciting {}",
+		   path.needs_ack_eliciting);
             let frame = frame::Frame::Ping { mtu_probe: None };
 
             if push_frame_to_pkt!(b, frames, frame, left) {
@@ -5246,15 +5413,15 @@ impl Connection {
                 .put_varint_with_len(len as u64, PAYLOAD_LENGTH_LEN)?;
         }
 
-        trace!(
-            "{} tx pkt {} len={} pn={} {} {}",
-            self.trace_id,
-            hdr_trace.unwrap_or_default(),
-            payload_len,
-            pn,
-            PathIdFmt(multipath_enabled, path_id),
-            AddrTupleFmt(network_path.local_addr(), network_path.peer_addr())
-        );
+        // trace!(
+        //     "{} tx pkt {} len={} pn={} {} {}",
+        //     self.trace_id,
+        //     hdr_trace.unwrap_or_default(),
+        //     payload_len,
+        //     pn,
+        //     PathIdFmt(multipath_enabled, path_id),
+        //     AddrTupleFmt(network_path.local_addr(), network_path.peer_addr())
+        // );
 
         #[cfg(feature = "qlog")]
         let mut qlog_frames: SmallVec<
@@ -5803,6 +5970,65 @@ impl Connection {
             .update_priority(&old_priority_key, &new_priority_key);
 
         Ok(())
+    }
+
+    fn get_fec_payload_length(&self) -> u16 {
+	self.max_send_udp_payload_size() as u16 - 75
+    }
+    
+    /// Returns fec stats for a particular stream
+    pub fn get_fec_stats(&mut self, stream_id: u64) -> (EncodingStats, DecodingStats) {
+	let fec_payload_length = self.get_fec_payload_length();
+	let f = self.fec.entry(stream_id)
+	    .or_insert_with(|| Tetrys::new(fec_payload_length).unwrap());
+	(f.encoder.get_stats(), f.decoder.get_stats())
+    }
+
+    /// Sets FEC properties of this stream
+    ///
+    /// The target stream is created if it did not exist before calling this
+    /// method.
+    /// If the use of FEC is not negotiated for this connection `Error::InvalidState` is returned.
+    pub fn stream_fec(
+	&mut self, stream_id: u64, enable: bool,
+	reliability_level: ReliabilityLevel,
+	incremental: bool,
+	repair_delay_tolerance: time::Duration,
+    ) -> Result<()> {
+	if !self.fec_enabled && reliability_level != ReliabilityLevel::RecoveryOnly {
+	    return Err(Error::InvalidState);
+	}
+
+	let fec_enabled = self.fec_enabled;
+		
+	let stream = match self.get_or_create_stream(stream_id, true) {
+            Ok(v) => v,
+	    
+            Err(Error::Done) => return Ok(()),
+	    
+            Err(e) => return Err(e),
+        };
+
+	if fec_enabled {
+	    stream.fec = enable;
+	}
+
+	if stream.fec {
+	    let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;
+	    let f = self.fec.entry(stream_id)
+		.or_insert_with(||
+				Tetrys::new(fec_payload_length)
+				.unwrap());
+	    f.encoder.set_reliability_level(reliability_level);
+	    f.encoder.set_incremental(incremental);
+	    f.encoder.set_repair_delay_tolerance(repair_delay_tolerance);
+
+	    // let fec = self.fec.get_mut(&stream_id).unwrap();
+	    // fec.encoder.set_reliability_level(reliability_level);
+	    // fec.encoder.set_incremental(incremental);
+	}
+	
+	Ok(())
     }
 
     /// Shuts down reading or writing from/to the specified stream.
@@ -6584,7 +6810,9 @@ impl Connection {
                 .key_update
                 .as_ref()
                 .map(|key_update| key_update.timer);
-            let timers = [self.idle_timer, path_timer, key_update_timer];
+	    let fec_timer =
+		self.fec.iter().filter_map(|(_, tetrys)| tetrys.encoder.timeout_instant()).min();
+            let timers = [self.idle_timer, path_timer, key_update_timer, fec_timer];
 
             timers.iter().filter_map(|&x| x).min()
         }
@@ -6766,6 +6994,15 @@ impl Connection {
         if close_connection {
             self.mark_closed();
         }
+
+	for (sid, tetrys) in self.fec.iter_mut() {
+	    if let Some(timer) = tetrys.encoder.timeout_instant() {
+		if timer <= now {
+		    trace!("{} Fec encoder timeout expired in fec session {sid}", self.trace_id);
+		    tetrys.encoder.on_timeout();
+		}
+	    }
+	}
     }
 
     /// Returns the first available spare Path ID to be used.
@@ -7937,6 +8174,12 @@ impl Connection {
             self.ids.set_remote_max_path_id(peer);
         }
 
+	if self.local_transport_params.enable_fec &&
+	    peer_params.enable_fec
+	{
+	    self.fec_enabled = true;
+	}
+
         self.peer_transport_params = peer_params;
 
         Ok(())
@@ -8039,7 +8282,7 @@ impl Connection {
 
     /// Selects the packet type for the next outgoing packet.
     fn write_pkt_type(
-        &self, send_pid: InternalPathId, send_npid: path::NetworkPathId,
+        &mut self, send_pid: InternalPathId, send_npid: path::NetworkPathId,
     ) -> Result<packet::Type> {
         // On error send packet in the latest epoch available, but only send
         // 1-RTT ones when the handshake is completed.
@@ -8115,6 +8358,8 @@ impl Connection {
         // If there are flushable, almost full or blocked streams, use the
         // Application epoch.
         let send_path = self.paths.get(send_pid)?;
+	let repair_symbol_outstanding = self.fec.iter().any(|(_, tetrys)| tetrys.encoder.should_send_rs()) ||
+	    self.fec.iter().any(|(_, tetrys)| tetrys.encoder.should_send_retransmitted_ss());
         let send_network_path = self.paths.get_network(send_npid)?;
         if (self.is_established() || self.is_in_early_data()) &&
             (self.should_send_handshake_done() ||
@@ -8138,7 +8383,8 @@ impl Connection {
                 self.paths.has_path_abandon() ||
                 self.paths.has_path_status() ||
                 send_path.needs_ack_eliciting ||
-                send_network_path.probing_required())
+             send_network_path.probing_required() ||
+	     repair_symbol_outstanding)
         {
             // Only clients can send 0-RTT packets.
             if !self.is_server && self.is_in_early_data() {
@@ -8754,6 +9000,86 @@ impl Connection {
             frame::Frame::PathsBlocked { .. } => {},
 
             frame::Frame::PathCidsBlocked { .. } => {},
+
+	    frame::Frame::Repair {
+		fec_session,
+		smallest_sid,
+		highest_sid,
+		seed,
+		len: _,
+		data
+	    } => {
+		trace!("{} Processing repair frame", self.trace_id);
+		let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;
+		let f = self.fec.entry(fec_session)
+		    .or_insert_with(||
+				    Tetrys::new(fec_payload_length)
+				    .unwrap());
+		f.decoder
+		    .add_repair_symbol(smallest_sid,
+					    highest_sid,
+					    seed as u16,
+					    data.as_slice())
+		    .unwrap();
+		qlog_with_type!(QLOG_FEC_DECODER, self.qlog, q, {
+		    q.add_event_data_with_instant(f.decoder.qlog_event(fec_session), now).ok();
+		});
+	    },
+
+	    frame::Frame::RepairHeader {
+		..
+	    } => {
+		unreachable!();
+	    },
+
+	    frame::Frame::SourceSymbol {
+		fec_session,
+		sid,
+		length: _,
+		fec_protected_payload
+	    } => {
+		trace!("{} Received Source Symbol {sid}", self.trace_id);
+		let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;
+		let f = self.fec.entry(fec_session)
+		    .or_insert_with(||
+			Tetrys::new(fec_payload_length).unwrap());
+		f.decoder.add_source_symbol(sid, fec_protected_payload.as_slice()).unwrap();
+		qlog_with_type!(QLOG_FEC_DECODER, self.qlog, q, {
+		    q.add_event_data_with_instant(f.decoder.qlog_event(fec_session), now).ok();
+		});
+		// self.fec.get_mut(&fec_session).unwrap()
+		//     .decoder.add_source_symbol(sid, fec_protected_payload.as_slice()).unwrap();
+	    },
+
+	    frame::Frame::SourceSymbolHeader {
+		..
+	    } => {
+		unreachable!();
+	    },
+	    
+	    frame::Frame::SymbolAck {
+		fec_session,
+		next_source_symbol,
+		lower_bound,
+	    } => {
+		trace!("{} received SymbolAck number {next_source_symbol}", self.trace_id);
+		let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;
+		let f = self.fec.entry(fec_session)
+		    .or_insert_with(||
+				    Tetrys::new(fec_payload_length)
+				    .unwrap());
+		f.encoder.handle_ack(next_source_symbol);
+		f.decoder.add_encoder_lower_bound(lower_bound);
+		qlog_with_type!(QLOG_FEC_ENCODER, self.qlog, q, {
+		    q.add_event_data_with_instant(f.encoder.qlog_event(fec_session), now).ok();
+		});
+	    },
+	    
+	    frame::Frame::FECWindow {
+		..
+	    } => {
+		todo!("FEC Window epoch / size TBD");
+	    },
         };
         Ok(())
     }
@@ -9902,6 +10228,8 @@ pub struct TransportParams {
     /// Maximum number of active concurrent paths an endpoint is willing to
     /// build.
     pub initial_max_path_id: Option<u64>,
+    /// Enable FEC
+    pub enable_fec: bool,
     /// Unknown peer transport parameters and values, if any.
     pub unknown_params: Option<UnknownTransportParameters>,
     // pub preferred_address: ...,
@@ -9928,6 +10256,7 @@ impl Default for TransportParams {
             retry_source_connection_id: None,
             max_datagram_frame_size: None,
             initial_max_path_id: None,
+	    enable_fec: false,
             unknown_params: Default::default(),
         }
     }
@@ -10091,6 +10420,14 @@ impl TransportParams {
                 0x0f739bbc1b666d0d => {
                     tp.initial_max_path_id = Some(val.get_varint()?);
                 },
+
+		0x238ffece00 => {
+		    tp.enable_fec = false;
+		},
+
+		0x238ffece01 => {
+		    tp.enable_fec = true;
+		},
 
                 // Track unknown transport parameters specially.
                 unknown_tp_id => {
@@ -10271,6 +10608,10 @@ impl TransportParams {
             )?;
             b.put_varint(initial_max_path_id)?;
         }
+
+	if tp.enable_fec {
+	    TransportParams::encode_param(&mut b, 0x238ffece01, 0)?;
+	}
 
         let out_len = b.off();
 
@@ -20598,6 +20939,7 @@ mod dgram;
 mod ffi;
 mod flowcontrol;
 mod frame;
+pub mod fec;
 pub mod h3;
 mod minmax;
 mod packet;
