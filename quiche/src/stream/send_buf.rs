@@ -459,6 +459,11 @@ impl SendBuf {
         self.data.is_empty()
     }
 
+    /// Returns true if there is data to be written.
+    pub fn ready(&self) -> bool {
+        !self.data.is_empty() && self.off_front() < self.off
+    }
+
     /// Returns the highest contiguously acked offset.
     pub fn ack_off(&self) -> u64 {
         match self.acked.iter().next() {

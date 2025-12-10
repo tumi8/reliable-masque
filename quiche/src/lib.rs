@@ -4111,7 +4111,8 @@ impl Connection {
                 np.pmtud.pmtu_probe_lost();
             }
         }
-
+	// TODO: this is ugly
+	let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;	
         let consider_backup_paths = self.paths.consider_backup_paths();
         let is_app_limited = self.delivery_rate_check_if_app_limited(send_pid);
         let n_paths = self.paths.len();
@@ -4848,9 +4849,6 @@ impl Connection {
             }
         }
 
-
-	// TODO: this is ugly
-	let fec_payload_length = self.max_send_udp_payload_size() as u16 - 75;
         let (path, network_path) = paths.get_both_mut(send_pid, send_npid)?;
 
         // Create CONNECTION_CLOSE frame. Try to send this only on the active
@@ -4983,7 +4981,7 @@ impl Connection {
 	//  In case repair information can be sent, include it in the packet
 	trace!("Checking if repair symbols can be sent");
 	if (pkt_type == packet::Type::Short || pkt_type == packet::Type::ZeroRTT) &&
-	    !is_closing && path.active()
+	    !is_closing && path.active(send_npid, network_path)
 	{
 	    for (fec_session, tetrys) in self.fec.iter_mut() {
 		if tetrys.encoder.should_send_retransmitted_ss() {
