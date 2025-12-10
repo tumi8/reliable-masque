@@ -420,7 +420,7 @@ use std::str::FromStr;
 
 use std::collections::HashSet;
 use std::collections::VecDeque;
-use std::colections::HashMap;
+use std::collections::HashMap;
 
 use smallvec::SmallVec;
 
@@ -2137,6 +2137,11 @@ impl Connection {
             max_amplification_factor: config.max_amplification_factor,
 
             reinject_all_on_pto: config.reinject_all_on_pto,
+
+	    fec_enabled: false,
+
+	    fec: HashMap::new(),
+
         };
 
         // Don't support multipath with zero-length CIDs.
@@ -3167,7 +3172,7 @@ impl Connection {
 
 	    if outer_frame.is_some() {
 		trace!("{} Processing outer SourceSymbol frame", self.trace_id);
-		if let Err(e) = self.process_frame(outer_frame.unwrap(), &hdr, recv_pid, epoch, now)
+		if let Err(e) = self.process_frame(outer_frame.unwrap(), &hdr, recv_pid, recv_npid, epoch, now)
 		{
 		    trace!("{} Frame processing error {:?} while processing outer frame", self.trace_id, e);
                     frame_processing_err = Some(e);
@@ -3217,7 +3222,7 @@ impl Connection {
 	    }
 	    trace!("{} Processing restored Frame {:?}", self.trace_id, frame);
 	    // header, recv_pid, epoch, now is not really critical (so far only source symbols are protected)
-	    if let Err(e) = self.process_frame(frame, &hdr, recv_pid, epoch, now)
+	    if let Err(e) = self.process_frame(frame, &hdr, recv_pid, recv_npid, epoch, now)
 	    {
 		trace!("Frame processing error while restoring");
                 frame_processing_err = Some(e);
