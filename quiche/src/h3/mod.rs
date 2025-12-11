@@ -285,10 +285,16 @@
 use std::collections::HashSet;
 use std::collections::VecDeque;
 
+use std::time;
+
 #[cfg(feature = "sfv")]
 use std::convert::TryFrom;
+#[cfg(feature = "sfv")]
+use num_traits::cast::ToPrimitive;
 use std::fmt;
 use std::fmt::Write;
+
+use crate::fec::ReliabilityLevel;
 
 #[cfg(feature = "qlog")]
 use qlog::events::h3::H3FrameCreated;
@@ -802,6 +808,106 @@ pub enum Event {
     GoAway,
 }
 
+#[cfg(feature = "sfv")]
+fn eps_parse_urgency(bitem: Option<&sfv::BareItem>) -> std::result::Result<u8, crate::h3::Error> {
+    match bitem {
+	None => Ok(PRIORITY_URGENCY_DEFAULT),
+	Some(bi) => match bi.as_int() {
+	    Some(v) => {
+		if !(PRIORITY_URGENCY_LOWER_BOUND as i64..=
+                     PRIORITY_URGENCY_UPPER_BOUND as i64)
+                    .contains(&v)
+		{
+                    Ok(PRIORITY_URGENCY_UPPER_BOUND)
+		} else {
+                    Ok(v as u8)
+		}
+            },
+            None => Err(Error::Done),
+	}
+    }
+}
+
+#[cfg(feature = "sfv")]
+fn eps_parse_incremental(bitem: Option<&sfv::BareItem>) -> std::result::Result<bool, crate::h3::Error> {
+    match bitem {
+	None => Ok(false),
+	Some(bi) => Ok(bi.as_bool().ok_or(Error::Done)?),
+    }
+}
+
+#[cfg(feature = "sfv")]
+fn eps_parse_weight(bitem: Option<&sfv::BareItem>) -> std::result::Result<u32, crate::h3::Error> {
+    match bitem {
+	None => Ok(0),
+	Some(bi) => match bi.as_decimal() {
+	    Some(v) => {
+		let f = v.to_f64().ok_or(Error::Done)?;
+		if f > 0.0 && f < 1.0 {
+		    Ok((f * 1000.0) as u32)
+		} else {
+		    Err(Error::Done)
+		}
+	    },
+	    None => Err(Error::Done),
+	}
+    }
+}
+
+#[cfg(feature = "sfv")]
+fn eps_parse_id(bitem: Option<&sfv::BareItem>) -> std::result::Result<Option<String>, crate::h3::Error> {
+    match bitem {
+	None => Ok(None),
+	Some(bi) => Ok(Some(bi.as_str().ok_or(Error::Done)?.to_owned())),
+    }
+}
+
+#[cfg(feature = "sfv")]
+fn eps_parse_protection_ratio(bitem: Option<&sfv::BareItem>) -> std::result::Result<u32, crate::h3::Error> {
+    match bitem {
+	None => Ok(0),
+	Some(bi) => match bi.as_decimal() {
+	    Some(v) => {
+		let f = v.to_f64().ok_or(Error::Done)?;
+		if f >= 0.0 && f < 1.0 {
+		    Ok((f * 1000.0) as u32)
+		} else {
+		    Err(Error::Done)
+		}
+	    },
+	    None => Err(Error::Done),
+	}
+    }
+}
+
+#[cfg(feature = "sfv")]
+fn eps_parse_burst_loss_tolerance(bitem: Option<&sfv::BareItem>) -> std::result::Result<u32, crate::h3::Error> {
+    match bitem {
+	None => Ok(0),
+	Some(bi) => match bi.as_int() {
+	    Some(v) => Ok(u32::try_from(v)
+			  .map_err(|_|
+				   crate::h3::Error::Done)?),
+	    None => Ok(0),
+	}
+    }
+}
+
+#[cfg(feature = "sfv")]
+fn eps_parse_repair_delay_tolerance(bitem: Option<&sfv::BareItem>) -> std::result::Result<time::Duration, crate::h3::Error> {
+    match bitem {
+	None => Ok(time::Duration::ZERO),
+	Some(bi) => match bi.as_int() {
+	    Some(v) => {
+		Ok(time::Duration::from_millis(
+		    u64::try_from(v).map_err(|_| Error::Done)?))
+	    },
+	    None => Err(Error::Done),
+	}
+    }
+}
+
+
 /// Extensible Priorities parameters.
 ///
 /// The `TryFrom` trait supports constructing this object from the serialized
@@ -810,27 +916,82 @@ pub enum Event {
 /// trait requires the `sfv` feature to be enabled.
 #[derive(Debug, PartialEq, Eq)]
 #[repr(C)]
-pub struct Priority {
-    urgency: u8,
-    incremental: bool,
+pub struct Priority(pub Vec<PriorityValues>);
+
+/// The priority attributes of a node in the tree of priority classes
+#[derive(Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct PriorityValues {
+    pub urgency: u8,
+    pub incremental: bool,
+    pub weight: u32,
+    pub id: Option<String>,
+    // in promille, cannot implement Eq for float types
+    pub protection_ratio: u32,
+    pub burst_loss_tolerance: u32,
+    // in promille, cannot implement Eq for float types
+    pub repair_delay_tolerance: time::Duration,
 }
 
-impl Default for Priority {
+
+impl Default for PriorityValues {
     fn default() -> Self {
-        Priority {
+        Self {
             urgency: PRIORITY_URGENCY_DEFAULT,
             incremental: PRIORITY_INCREMENTAL_DEFAULT,
+	    weight: 0,
+	    id: None,
+	    protection_ratio: 0,
+	    burst_loss_tolerance: 0,
+	    repair_delay_tolerance: time::Duration::ZERO,
         }
     }
 }
 
+impl Default for Priority {
+    fn default() -> Self {
+	Self(vec![Default::default()])
+    }
+}
+
+impl PriorityValues {
+    /// Creates a new Priority.
+    pub fn new(urgency: u8, incremental: bool) -> Self {
+	let mut prio: Self = Default::default();
+	prio.urgency = urgency;
+	prio.incremental = incremental;
+	prio
+    }
+
+    /// Creates a new Priority with experimental parameters
+    pub fn new_experimental(urgency: u8, incremental: bool, weight: u32,
+			    id: Option<String>,
+			    protection_ratio: u32, burst_loss_tolerance: u32,
+			    repair_delay_tolerance: time::Duration) -> Self {
+	Self {
+	    urgency,
+	    incremental,
+	    weight,
+	    id,
+	    protection_ratio,
+	    burst_loss_tolerance,
+	    repair_delay_tolerance,
+	}
+    }
+
+}
+
 impl Priority {
     /// Creates a new Priority.
-    pub const fn new(urgency: u8, incremental: bool) -> Self {
-        Priority {
-            urgency,
-            incremental,
-        }
+    pub fn new_hierarchical(values: Vec<PriorityValues>) -> Self {
+	Self(values)
+    }
+
+    /// Creates a new priority, legacy constructor
+    pub fn new(urgency: u8, incremental: bool) -> Self {
+	Self::new_hierarchical(
+	    vec!(PriorityValues::new(
+		urgency, incremental)))	
     }
 }
 
@@ -861,42 +1022,94 @@ impl TryFrom<&[u8]> for Priority {
             Err(_) => return Err(Error::Done),
         };
 
-        let urgency = match dict.get("u") {
+	let mut prio = Vec::new();
+
+	let urgency = match dict.get("u") {
             // If there is a u parameter, try to read it as an Item of type
             // Integer. If the value out of the spec's allowed range
             // (0 through 7), that's an error so set it to the upper
             // bound (lowest priority) to avoid interference with
             // other streams.
-            Some(sfv::ListEntry::Item(item)) => match item.bare_item.as_int() {
-                Some(v) => {
-                    if !(PRIORITY_URGENCY_LOWER_BOUND as i64..=
-                        PRIORITY_URGENCY_UPPER_BOUND as i64)
-                        .contains(&v)
-                    {
-                        PRIORITY_URGENCY_UPPER_BOUND
-                    } else {
-                        v as u8
-                    }
-                },
-
-                None => return Err(Error::Done),
-            },
-
+            Some(sfv::ListEntry::Item(item)) => eps_parse_urgency(Some(&item.bare_item))?,
             Some(sfv::ListEntry::InnerList(_)) => return Err(Error::Done),
-
             // Omitted so use default value.
-            None => PRIORITY_URGENCY_DEFAULT,
+            None => eps_parse_urgency(None)?,
         };
 
         let incremental = match dict.get("i") {
             Some(sfv::ListEntry::Item(item)) =>
-                item.bare_item.as_bool().ok_or(Error::Done)?,
+		eps_parse_incremental(Some(&item.bare_item))?,
 
             // Omitted so use default value.
-            _ => false,
+             _ => eps_parse_incremental(None)?,
         };
 
-        Ok(Priority::new(urgency, incremental))
+	let weight = match dict.get("exp_w") {
+	    Some(sfv::ListEntry::Item(item)) => eps_parse_weight(Some(&item.bare_item))?,
+	    Some(sfv::ListEntry::InnerList(_)) => return Err(Error::Done),
+	    // Omitted, let's use default
+	    None => eps_parse_weight(None)?,
+	};
+
+	let protection_ratio = match dict.get("exp_r") {
+	    Some(sfv::ListEntry::Item(item)) => eps_parse_protection_ratio(Some(&item.bare_item))?,
+	    Some(sfv::ListEntry::InnerList(_)) => return Err(Error::Done),
+	    // Omitted, let's use default
+	    None => eps_parse_protection_ratio(None)?,
+	};
+
+	let burst_loss_tolerance = match dict.get("exp_b") {
+	    Some(sfv::ListEntry::Item(item)) => eps_parse_burst_loss_tolerance(Some(&item.bare_item))?,
+	    Some(sfv::ListEntry::InnerList(_)) => return Err(Error::Done),
+	    // In case it's empty, use default
+	    None => eps_parse_burst_loss_tolerance(None)?,
+	};
+
+	let repair_delay_tolerance = match dict.get("exp_alpha") {
+	    Some(sfv::ListEntry::Item(item)) => eps_parse_repair_delay_tolerance(Some(&item.bare_item))?,
+	    Some(sfv::ListEntry::InnerList(_)) => return Err(Error::Done),
+	    // Omitted, let's use default
+	    None => eps_parse_repair_delay_tolerance(None)?,
+	};
+
+	let id = match dict.get("exp_id") {
+	    Some(sfv::ListEntry::Item(item)) => eps_parse_id(Some(&item.bare_item))?,
+	    Some(sfv::ListEntry::InnerList(_)) => return Err(Error::Done),
+	    // Omitted,
+	    None => eps_parse_id(None)?,
+	};
+	
+	prio.push(PriorityValues::new_experimental(
+	    urgency, incremental, weight,  id, protection_ratio, 
+	    burst_loss_tolerance,
+	    repair_delay_tolerance));
+
+	match dict.get("exp_p") {
+	    // no path attribute
+	    None => {},
+	    Some(sfv::ListEntry::Item(_)) => return Err(Error::Done),
+	    Some(sfv::ListEntry::InnerList(ilist)) => {
+		for item in &ilist.items {
+		    let id = item.bare_item.as_str().map(|v| v.to_owned());
+		    
+		    let urgency = eps_parse_urgency(item.params.get("u"))?;
+		    
+		    let incremental = eps_parse_incremental(item.params.get("i"))?;
+		    let weight = eps_parse_weight(item.params.get("exp_w"))?;
+		    let protection_ratio = eps_parse_protection_ratio(item.params.get("exp_r"))?;
+		    let burst_loss_tolerance = eps_parse_burst_loss_tolerance(item.params.get("exp_b"))?;
+		    let repair_delay_tolerance = eps_parse_repair_delay_tolerance(item.params.get("exp_alpha"))?;
+
+		    prio.push(PriorityValues::new_experimental(
+			urgency, incremental,
+			weight,
+			id, protection_ratio,
+			burst_loss_tolerance,
+			repair_delay_tolerance));
+		}
+	    }
+	}
+	Ok(Self::new_hierarchical(prio))
     }
 }
 
@@ -1254,16 +1467,30 @@ impl Connection {
 
             None => return Err(Error::FrameUnexpected),
         };
+	
+	let reliability_level = if priority.0[0].burst_loss_tolerance > 0 {
+	    ReliabilityLevel::BurstLossTolerance(priority.0[0].burst_loss_tolerance as u64)
+	} else if priority.0[0].protection_ratio > 0 {
+	    ReliabilityLevel::FixedRedundancyRatio(priority.0[0].protection_ratio as f64 / 1000.0)
+	} else {
+	    ReliabilityLevel::RecoveryOnly
+	};
+	conn.stream_fec(stream_id,
+			true,
+			reliability_level,
+			priority.0[0].incremental,
+			priority.0[0].repair_delay_tolerance).unwrap();
 
         self.send_headers(conn, stream_id, headers, fin)?;
 
         // Clamp and shift urgency into quiche-priority space
         let urgency = priority
+            .0[0]
             .urgency
             .clamp(PRIORITY_URGENCY_LOWER_BOUND, PRIORITY_URGENCY_UPPER_BOUND) +
             PRIORITY_URGENCY_OFFSET;
 
-        conn.stream_priority(stream_id, urgency, priority.incremental)?;
+        conn.stream_priority(stream_id, urgency, priority.0[0].incremental)?;
 
         Ok(())
     }
@@ -1689,12 +1916,13 @@ impl Connection {
             self.control_stream_id.ok_or(Error::FrameUnexpected)?;
 
         let urgency = priority
+            .0[0]
             .urgency
             .clamp(PRIORITY_URGENCY_LOWER_BOUND, PRIORITY_URGENCY_UPPER_BOUND);
 
         let mut field_value = format!("u={urgency}");
 
-        if priority.incremental {
+        if priority.0[0].incremental {
             field_value.push_str(",i");
         }
 
