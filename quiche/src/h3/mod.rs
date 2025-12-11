@@ -914,12 +914,12 @@ fn eps_parse_repair_delay_tolerance(bitem: Option<&sfv::BareItem>) -> std::resul
 /// Structured Fields Dictionary field value. I.e, use `TryFrom` to parse the
 /// value of a Priority header field or a PRIORITY_UPDATE frame. Using this
 /// trait requires the `sfv` feature to be enabled.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 #[repr(C)]
 pub struct Priority(pub Vec<PriorityValues>);
 
 /// The priority attributes of a node in the tree of priority classes
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 #[repr(C)]
 pub struct PriorityValues {
     pub urgency: u8,
