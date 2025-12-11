@@ -169,7 +169,6 @@ class Experiment:
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
-        print(self.pathconfigs)
 
         if logging:
             masque_prefix = "RUST_LOG=trace "
@@ -181,6 +180,7 @@ class Experiment:
         else:
             release_flag = ""
 
+        self.masque_command = None
         match self.dut:
             case DuT.wireguard:
                 pass
@@ -383,7 +383,7 @@ class Experiment:
             terminate(self.client_handle.pid)
             time.sleep(1)
             
-            if self.masque_handle:
+            if self.masque_command:
                 print("Killing masque server")
                 terminate(self.masque_handle.pid)
 
@@ -597,20 +597,26 @@ if __name__ == "__main__":
     parser.add_argument('-s', '--segments', choices=PathSegment.__members__.keys(), nargs="+")
     parser.add_argument('-i', '--impairments', choices=PathImpairments.__members__.keys(), nargs="+")
     parser.add_argument('--logging', action='store_true')
+    parser.add_argument('-r', '--release', action='store_true')
 
     args = parser.parse_args()
     
     assert len(args.segments) == len(args.impairments), "Count of specified path segments and impairments do not match"
 
-    print("Creating experiment")
+    pathconfigs = list(zip(
+        [PathSegment[seg] for seg in args.segments],
+        [PathImpairments[imp] for imp in args.impairments]))
+        
+    print(f"Creating experiment with pathconfigs {pathconfigs}")
 
+    
+    
     e = Experiment(pathlib.Path(args.outpath),
                    DuT[args.dut],
                    args.logging,
-                   list(zip(
-                       [PathSegment[seg] for seg in args.segments],
-                       [PathImpairments[imp] for imp in args.impairments])))
-
+                   args.release,
+                   pathconfigs)
+    
     match args.action:
         case "create":
             e.create_network()
