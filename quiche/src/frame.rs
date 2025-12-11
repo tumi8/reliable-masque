@@ -530,9 +530,12 @@ impl Frame {
 		fec_session: b.get_varint()?,
 		fec_window_epoch: b.get_varint()?,
 		fec_window_size: b.get_varint()?,
-	    },	    
+	    },
 
-            _ => return Err(Error::InvalidFrame),
+            frame_type => {
+		error!("Encountered invalid frame type {:#x?}", frame_type);
+		return Err(Error::InvalidFrame);
+	    },
         };
 
         let allowed = match (pkt, &frame) {

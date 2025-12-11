@@ -5270,7 +5270,6 @@ impl Connection {
                 )?;
 
                 // Advance the packet buffer's offset.
-                b.skip(hdr_len + len)?;
 		trace!("Encoded Stream {stream_id}, offset: {stream_off}, len: {len}");
 		// Add to source symbols
 		if stream.fec {
