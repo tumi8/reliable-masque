@@ -7,6 +7,9 @@ use tokio::sync::oneshot::Sender;
 use tokio::time;
 
 use quiche::h3::NameValue;
+use quiche::h3::Priority;
+use quiche::h3::PriorityValues;
+
 use quiche::{PathId, ConnectionId};
 use ring::rand::*;
 use std::collections::HashMap;
@@ -1026,7 +1029,22 @@ impl Http3Connection {
 	};
 	
         if let Some(ref headers) = resp.headers {
-            match self.h3_conn.send_response(conn, stream_id, headers, fin) {
+	    let priority = if conn.peer_transport_params().expect("Must be available").enable_fec {
+		// todo: this is hardcoded for now
+		Priority(vec![PriorityValues {
+		    urgency: 3,
+		    incremental: true,
+		    weight: 1,
+		    id: Some("tunnel".to_string()),
+		    protection_ratio: 0,
+		    burst_loss_tolerance: 3,
+		    repair_delay_tolerance: time::Duration::new(0, 5 * 1000 * 1000),
+		}])
+	    } else {
+		// run without fec
+		Priority::default()
+	    };
+	    match self.h3_conn.send_response_with_priority(conn, stream_id, headers, &priority, fin) {
                 Ok(_) => {
 		    debug!("Sent header");
 		    ()
