@@ -1080,7 +1080,7 @@ impl Http3Connection {
 				true,
 				ReliabilityLevel::BurstLossTolerance(3),
 				true, // incremental
-				time::Duration::new(0, 5* 1000 * 1000))
+				time::Duration::new(0, 20 * 1000 * 1000))
 		    .unwrap();
 				
 	    }

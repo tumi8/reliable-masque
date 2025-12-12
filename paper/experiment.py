@@ -69,9 +69,9 @@ class PathImpairments(IntEnum):
             case PathImpairments.bottleneck:
                 return "delay 20ms rate 1mbit limit 150"
             case PathImpairments.random_loss:
-                return "delay 20ms loss random 1% limit 150"
+                return "delay 20ms loss random 0.5% limit 150"
             case PathImpairments.burst_loss:
-                return "delay 20ms loss gemodel 0.5% 25% 95% 0.5% limit 150"
+                return "delay 20ms loss gemodel 0.1% 25% 95% 0.1% limit 150"
             case PathImpairments.high_delay:
                 return "delay 40ms limit 500"
             case PathImpairments.masque:
@@ -466,7 +466,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 2M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 3M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         
