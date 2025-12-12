@@ -514,7 +514,7 @@ class Experiment:
         subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
 
         print("Ignoring last 25 packets for cdf calculation")
-        os.system(f"head -n -25 {self.outpath / 'frame_delay.csv'} > {self.outpath / 'tmp.csv'} && cp {self.outpath / 'tmp.csv'} {self.outpath / 'frame_delay.csv'}")
+        os.system(f"head -n -25 {self.outpath / 'frame_delay.csv'} > {self.outpath / 'tmp.csv'} && mv {self.outpath / 'tmp.csv'} {self.outpath / 'frame_delay.csv'}")
         
         print("Calculating CDF plot data")
         cdf_data, dropped = get_frame_csv_data(self.outpath / "frame_delay.csv")
