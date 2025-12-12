@@ -71,7 +71,7 @@ class PathImpairments(IntEnum):
             case PathImpairments.random_loss:
                 return "delay 20ms loss random 0.5% limit 150"
             case PathImpairments.burst_loss:
-                return "delay 20ms loss gemodel 0.1% 25% 95% 0.1% limit 150"
+                return "delay 20ms loss gemodel 0.1% 50% 95% 0.1% limit 150"
             case PathImpairments.high_delay:
                 return "delay 40ms limit 500"
             case PathImpairments.masque:
@@ -370,13 +370,18 @@ class Experiment:
         terminate(self.iperf3_client_handle.pid)
         terminate(self.iperf3_server_handle.pid)
 
+        time.sleep(1)
+
         print("Killing tcpdump at client and server tun interfaces")
         terminate(self.tcpdump_client_handle.pid)
         terminate(self.tcpdump_server_handle.pid)
+
+        time.sleep(1)
         
         if self.dut == DuT.wireguard:
             print("Deleting client and server wireguard interfaces")
             os.system("ip netns exec client ip link delete tun_client")
+            time.sleep(1)
             os.system("ip netns exec server ip link delete tun_server")
         else:
             print("Killing client and server")
@@ -391,8 +396,6 @@ class Experiment:
             print("Exited")
 
         print("Waiting so that all packets can arrive")
-        time.sleep(1)
-
         self.running = False
             
     def run(self, runtime=float("inf")):
@@ -466,7 +469,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 3M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 1M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         
@@ -510,8 +513,13 @@ class Experiment:
         print("Analyzing pcaps and extracting delay information")
         subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
 
+        print("Ignoring last 25 packets for cdf calculation")
+        os.system(f"head -n -25 {self.outpath / 'frame_delay.csv'} > {self.outpath / 'tmp.csv'} && cp {self.outpath / 'tmp.csv'} {self.outpath / 'frame_delay.csv'}")
+        
         print("Calculating CDF plot data")
         cdf_data, dropped = get_frame_csv_data(self.outpath / "frame_delay.csv")
+
+
         print("Writing CDF to file")
         write_cdf_csv(cdf_data, self.outpath / "delay_cdf.csv")
         print("Calculating HDR plot data")
