@@ -9,6 +9,7 @@ use tokio::time;
 use quiche::h3::NameValue;
 use quiche::h3::Priority;
 use quiche::h3::PriorityValues;
+use quiche::fec::ReliabilityLevel;
 
 use quiche::{PathId, ConnectionId};
 use ring::rand::*;
@@ -1031,6 +1032,10 @@ impl Http3Connection {
         if let Some(ref headers) = resp.headers {
 	    let priority = if conn.peer_transport_params().expect("Must be available").enable_fec {
 		// todo: this is hardcoded for now
+		trace!("Enabling FEC for stream {} to send headers {:?} and setting fin to {}",
+		       stream_id,
+		       resp.headers,
+		       fin);
 		Priority(vec![PriorityValues {
 		    urgency: 3,
 		    incremental: true,
@@ -1041,6 +1046,10 @@ impl Http3Connection {
 		    repair_delay_tolerance: time::Duration::new(0, 5 * 1000 * 1000),
 		}])
 	    } else {
+		trace!("Not enabling FEC for stream {} to send headers {:?} and setting fin to {}",
+		       stream_id,
+		       resp.headers,
+		       fin);
 		// run without fec
 		Priority::default()
 	    };
@@ -1065,6 +1074,16 @@ impl Http3Connection {
         resp.headers = None;
 
 	while !resp.body.is_empty() {
+	    if resp.written == 0 && conn.peer_transport_params().expect("Available").enable_fec {
+		info!("stream {}: setting FEC properties", {stream_id});
+		conn.stream_fec(stream_id,
+				true,
+				ReliabilityLevel::BurstLossTolerance(3),
+				true, // incremental
+				time::Duration::new(0, 5* 1000 * 1000))
+		    .unwrap();
+				
+	    }
 	    let (chunk, _rest) = resp.body.as_slices();
 	    let written = match self.h3_conn.send_body(conn, stream_id, chunk, fin) {
 		Ok(n) => {
