@@ -47,6 +47,7 @@
 	    openvpn
 	    wireguard-tools
 	    iptables
+	    tshark
 
 	    #moeprlnc
 	    gnum4

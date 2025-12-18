@@ -511,7 +511,7 @@ class Experiment:
     
     def postprocess(self):
         print("Analyzing pcaps and extracting delay information")
-        subprocess.Popen(f"cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
+        subprocess.Popen(f"RUST_LOG=info cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
 
         print("Ignoring last 25 packets for cdf calculation")
         os.system(f"head -n -25 {self.outpath / 'frame_delay.csv'} > {self.outpath / 'tmp.csv'} && mv {self.outpath / 'tmp.csv'} {self.outpath / 'frame_delay.csv'}")
@@ -528,19 +528,17 @@ class Experiment:
         write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
         
         print("Writing loss info to file")
-        self.write_loss_info(dropped, self.outpath, "loss_info.tex")
+        self.write_loss_info(self.outpath, "loss_info.tex")
         
-    def write_loss_info(self, dropped, outpath, filename):
-        e2e_total = len(dropped)
-        e2e_arrived = len(list(filter(lambda x: not x, dropped)))
-        e2e_lost = len(list(filter(lambda x: x, dropped)))
-        e2e_loss_percentage = (e2e_lost / e2e_total) * 100.0
+    def write_loss_info(self, outpath, filename):
+        e2e_tx = capinfos_get_packet_count(outpath / "client-tun.pcap")
+        e2e_rx = capinfos_get_packet_count(outpath / "server-tun.pcap")
+        e2e_loss_percentage = (1 - (e2e_rx / e2e_tx)) * 100.0
 
         prefix = "".join([ p.replace("_", "").replace("-", "").capitalize() for p in outpath.parts ])
 
-        out = f"\\newcommand\\Outer{prefix}Total{{{e2e_total}}}\n"
-        out += f"\\newcommand\\Outer{prefix}Arrived{{{e2e_arrived}}}\n"
-        out += f"\\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}\n"
+        out = f"\\newcommand\\Outer{prefix}Tx{{{e2e_tx}}}\n"
+        out += f"\\newcommand\\Outer{prefix}Rx{{{e2e_rx}}}\n"
         out += f"\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}\n\n"
 
         pkts = {
@@ -596,7 +594,15 @@ def iptables_get_packet_count(namespace, chain, interface):
         ).strip().split(" ")[0]
     )
 
-            
+def capinfos_get_packet_count(file):
+    return int(subprocess
+               .check_output(f"capinfos {file} | "\
+                             "grep 'Number of packets' | head -n 1 | "\
+                             "awk '{print $NF}'",
+                             shell=True)
+               .decode('ascii')
+               .replace('.', ''))
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
     parser.add_argument('outpath')
