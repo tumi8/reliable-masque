@@ -70,6 +70,7 @@ impl HttpQuicConfigProvider for CommonArgs {
 	config.set_active_connection_id_limit(self.active_connection_id_limit);
         config.set_initial_max_path_id(self.initial_max_paths);
 	config.set_cc_algorithm_name("bbr").unwrap();
+	config.enable_hystart(false);
 
 	config.set_fec(self.fec);
 

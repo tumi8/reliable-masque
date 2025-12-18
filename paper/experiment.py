@@ -65,17 +65,17 @@ class PathImpairments(IntEnum):
     def netem_config(self):
         match self:
             case PathImpairments.normal:
-                return "delay 20ms limit 150"
+                return "delay 20ms limit 1000"
             case PathImpairments.bottleneck:
-                return "delay 20ms rate 1mbit limit 150"
+                return "delay 20ms rate 1mbit limit 1000"
             case PathImpairments.random_loss:
-                return "delay 20ms loss random 0.5% limit 150"
+                return "delay 20ms loss random 0.5% limit 1000"
             case PathImpairments.burst_loss:
-                return "delay 20ms loss gemodel 0.1% 50% 95% 0.1% limit 150"
+                return "delay 20ms loss gemodel 0.1% 50% 95% 0.1% limit 1000"
             case PathImpairments.high_delay:
-                return "delay 40ms limit 500"
+                return "delay 40ms limit 2000"
             case PathImpairments.masque:
-                return "delay 5ms limit 100"
+                return "delay 5ms limit 500"
 
 def terminate(proc_pid):
     try:
@@ -469,7 +469,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 1M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 10M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         

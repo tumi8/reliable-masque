@@ -404,6 +404,7 @@ impl ConnectionManager {
 	for local_addr in local_addrs.iter() {
 	    // Read incoming UDP packets from the socket and feed them to quiche,
             // until there are no more packets to read.
+	    let mut count = 0;
             'read: loop {
 		let (len, from) = match self.sockets.get_mut(&local_addr).expect("Must exist").try_recv(buf) {
                     Ok(v) => v,
@@ -573,6 +574,10 @@ impl ConnectionManager {
 			}
                     },
 		};
+		count += 1;
+		if count > 16 {
+		    break 'read;
+		}
             }
 	    for h3_peer in self.h3_peers.values_mut() {
 		h3_peer.handle_events(self.event_handler.as_mut(), &mut self.sockets);
@@ -1096,6 +1101,13 @@ impl Http3Connection {
 
 		Err(quiche::h3::Error::Done) => {
 		    debug!("Could not send body on stream {stream_id}, stream is blocked");
+		    for path_stats in conn.path_stats() {
+			trace!("{:?}", path_stats);
+		    }
+		    debug!("Stream capacity of stream {stream_id} is {}",
+			   conn.stream_capacity(stream_id).unwrap());
+		    debug!("Stream capacity of sttream 2 is {:?}",
+			  conn.stream_capacity(2).ok());
 		    // stream is blocked
 		    0
 		},

@@ -169,7 +169,7 @@ impl GetRequestDataWriter for RequestWriter {
 //     actual_main();
 // }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main]
 async fn main() {
     env_logger::builder()
         .default_format_timestamp_nanos(true)
