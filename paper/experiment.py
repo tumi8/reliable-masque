@@ -531,14 +531,16 @@ class Experiment:
         self.write_loss_info(self.outpath, "loss_info.tex")
         
     def write_loss_info(self, outpath, filename):
-        e2e_tx = capinfos_get_packet_count(outpath / "client-tun.pcap")
-        e2e_rx = capinfos_get_packet_count(outpath / "server-tun.pcap")
+        e2e_tx = pcap_get_packet_count(outpath / "client-tun.pcap", "192.168.200.1")
+        e2e_rx = pcap_get_packet_count(outpath / "server-tun.pcap", "192.168.200.1")
+        e2e_lost = e2e_tx - e2e_rx
         e2e_loss_percentage = (1 - (e2e_rx / e2e_tx)) * 100.0
 
         prefix = "".join([ p.replace("_", "").replace("-", "").capitalize() for p in outpath.parts ])
 
         out = f"\\newcommand\\Outer{prefix}Tx{{{e2e_tx}}}\n"
         out += f"\\newcommand\\Outer{prefix}Rx{{{e2e_rx}}}\n"
+        out += f"\\newcommand\\Outer{prefix}Lost{{{e2e_lost}}}\n"
         out += f"\\newcommand\\Outer{prefix}Percentage{{{e2e_loss_percentage:.2f}}}\n\n"
 
         pkts = {
@@ -552,7 +554,8 @@ class Experiment:
             },
         }
 
-        loss = {'lr': {}, 'rl': {}}
+        loss_percent = {'lr': {}, 'rl': {}}
+        loss_total = {'lr': {}, 'rl': {}}
 
         for segment, impairment in self.pathconfigs:
             pkts['rx']['l'][segment] = iptables_get_packet_count(segment.ns_left, "INPUT", f"vl{segment}")
@@ -561,22 +564,26 @@ class Experiment:
             pkts['tx']['r'][segment] = iptables_get_packet_count(segment.ns_right, "OUTPUT", f"vr{segment}")
 
             try:
-                loss['lr'][segment] = 100 * (pkts['tx']['l'][segment] - pkts['rx']['r'][segment]) / pkts['tx']['l'][segment]
+                loss_percent['lr'][segment] = 100 * (pkts['tx']['l'][segment] - pkts['rx']['r'][segment]) / pkts['tx']['l'][segment]
             except ZeroDivisionError:
-                loss['lr'][segment] = 0
+                loss_percent['lr'][segment] = 0
             try: 
-                loss['rl'][segment] = 100 * (pkts['tx']['r'][segment] - pkts['rx']['l'][segment]) / pkts['tx']['r'][segment]
+                loss_percent['rl'][segment] = 100 * (pkts['tx']['r'][segment] - pkts['rx']['l'][segment]) / pkts['tx']['r'][segment]
             except ZeroDivisionError:
-                loss['rl'][segment] = 0
+                loss_percent['rl'][segment] = 0
 
+            loss_total['lr'][segment] = pkts['tx']['l'][segment] - pkts['rx']['r'][segment]
+            loss_total['rl'][segment] = pkts['tx']['r'][segment] - pkts['rx']['l'][segment]
             segment_name = segment.name.replace("_", "")
             
             out += f"\\newcommand\\Vl{segment_name}{prefix}Rx{{{pkts['rx']['l'][segment]}}}\n"
             out += f"\\newcommand\\Vr{segment_name}{prefix}Rx{{{pkts['rx']['r'][segment]}}}\n"
             out += f"\\newcommand\\Vl{segment_name}{prefix}Tx{{{pkts['tx']['l'][segment]}}}\n"
             out += f"\\newcommand\\Vr{segment_name}{prefix}Tx{{{pkts['tx']['r'][segment]}}}\n"
-            out += f"\\newcommand\\Inner{prefix}Lr{segment_name}Loss{{{loss['lr'][segment]:.2f}}}\n"
-            out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Loss{{{loss['rl'][segment]:.2f}}}\n\n"
+            out += f"\\newcommand\\Inner{prefix}Lr{segment_name}Loss{{{loss_percent['lr'][segment]:.2f}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Loss{{{loss_percent['rl'][segment]:.2f}}}\n\n"
+            out += f"\\newcommand\\Inner{prefix}Lr{segment_name}Total{{{loss_total['lr'][segment]}}}\n"
+            out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Total{{{loss_total['rl'][segment]}}}\n\n"
 
         with open(outpath / filename, 'w') as f:
             f.write(out)
@@ -594,14 +601,11 @@ def iptables_get_packet_count(namespace, chain, interface):
         ).strip().split(" ")[0]
     )
 
-def capinfos_get_packet_count(file):
+def pcap_get_packet_count(file, dst):
     return int(subprocess
-               .check_output(f"capinfos {file} | "\
-                             "grep 'Number of packets' | head -n 1 | "\
-                             "awk '{print $NF}'",
+               .check_output(f'tshark -r {file} -Y "ip.dst == {dst}" | wc -l',
                              shell=True)
-               .decode('ascii')
-               .replace('.', ''))
+               .decode('ascii'))
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Setup MASQUE experiment")
