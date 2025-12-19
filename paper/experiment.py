@@ -401,6 +401,10 @@ class Experiment:
     def run(self, runtime=float("inf")):
 
         for segment, impairment in self.pathconfigs:
+            print(f"Flush iptable rules for interfaces")
+            os.system(f"ip netns exec {segment.ns_left} iptables --flush")
+            os.system(f"ip netns exec {segment.ns_right} iptables --flush")
+            
             print(f"Add iptable rules for vl{segment} and vr{segment} interfaces")
             os.system(f"ip netns exec {segment.ns_left} iptables -A INPUT -i vl{segment}")
             os.system(f"ip netns exec {segment.ns_left} iptables -A OUTPUT -o vl{segment}")
@@ -594,7 +598,7 @@ def iptables_get_packet_count(namespace, chain, interface):
             filter(
                 lambda line: interface in line,
                 subprocess.check_output(
-                    ["ip", "netns", "exec", namespace, "iptables" ,"-L", chain, "-v"])
+                    ["ip", "netns", "exec", namespace, "iptables" ,"-L", chain, "-v", "--exact"])
                 .decode('ascii')
                 .splitlines()
             )
