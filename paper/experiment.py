@@ -352,7 +352,7 @@ class Experiment:
             print("Ensure bbr Kernel module is loaded")
             os.system("modprobe tcp_bbr")
             print("Setting congestion control to bbr")
-            os.system("sysctl net.ipv4.tcp_congestion_control=bbr")
+            os.system("sysctl net.ipv4.tcp_congestion_control=cubic")
             
             print("Done")
         except Exception as e:
