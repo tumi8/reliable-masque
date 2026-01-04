@@ -554,7 +554,7 @@ impl Recovery {
 
         // Undo congestion window update.
         if has_in_flight_spurious_loss {
-            (self.congestion.cc_ops.rollback)(&mut self.congestion);
+//            (self.congestion.cc_ops.rollback)(&mut self.congestion);
         }
 
         if self.newly_acked.is_empty() {
