@@ -399,11 +399,12 @@ class Experiment:
         self.running = False
             
     def run(self, runtime=float("inf")):
-
+        print(f"Flush iptable rules for interfaces")
+        os.system(f"ip netns exec client iptables --flush")
+        os.system(f"ip netns exec server iptables --flush")
+        os.system(f"ip netns exec masque iptables --flush")
+            
         for segment, impairment in self.pathconfigs:
-            print(f"Flush iptable rules for interfaces")
-            os.system(f"ip netns exec {segment.ns_left} iptables --flush")
-            os.system(f"ip netns exec {segment.ns_right} iptables --flush")
             
             print(f"Add iptable rules for vl{segment} and vr{segment} interfaces")
             os.system(f"ip netns exec {segment.ns_left} iptables -A INPUT -i vl{segment}")
@@ -593,6 +594,7 @@ class Experiment:
             f.write(out)
 
 def iptables_get_packet_count(namespace, chain, interface):
+    print(f"Getting packet counts for {chain} chain, on {interface} interface in {namespace} ns")
     return int(
         next(
             filter(
