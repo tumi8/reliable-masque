@@ -84,11 +84,20 @@ def terminate(proc_pid):
         print(f"Process {proc_pid} not found")
         return
     for proc in process.children(recursive=True):
-        proc.terminate()
+        try:
+            proc.terminate()
+            proc.wait(5)
+        except psutil.TimeoutExpired:
+            print(f"{proc.pid} failed to terminate, killing")
+            proc.kill()
+            proc.wait()
+    try:
+        process.terminate()
+        process.wait()
+    except psutil.TimeoutExpired:
+        print(f"{proc.pid} failed to terminate, killing")
+        proc.kill()
         proc.wait()
-    process.terminate()
-    process.wait()
-
 
 def cdf(data):
     dat = np.array(data)
@@ -370,7 +379,7 @@ class Experiment:
         terminate(self.iperf3_client_handle.pid)
         terminate(self.iperf3_server_handle.pid)
 
-        time.sleep(1)
+        time.sleep(10)
 
         print("Killing tcpdump at client and server tun interfaces")
         terminate(self.tcpdump_client_handle.pid)
