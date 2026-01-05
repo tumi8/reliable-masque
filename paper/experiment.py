@@ -67,7 +67,7 @@ class PathImpairments(IntEnum):
             case PathImpairments.normal:
                 return "delay 20ms limit 1000"
             case PathImpairments.bottleneck:
-                return "delay 20ms rate 800kbit limit 1000"
+                return "delay 20ms rate 500kbit limit 100"
             case PathImpairments.random_loss:
                 return "delay 20ms loss random 0.5% limit 1000"
             case PathImpairments.burst_loss:
