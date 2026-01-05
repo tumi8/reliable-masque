@@ -1047,8 +1047,8 @@ impl Http3Connection {
 		    weight: 1,
 		    id: Some("tunnel".to_string()),
 		    protection_ratio: 0,
-		    burst_loss_tolerance: 3,
-		    repair_delay_tolerance: time::Duration::new(0, 5 * 1000 * 1000),
+		    burst_loss_tolerance: 2,
+		    repair_delay_tolerance: time::Duration::new(0, 7 * 1000 * 1000),
 		}])
 	    } else {
 		trace!("Not enabling FEC for stream {} to send headers {:?} and setting fin to {}",
