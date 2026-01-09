@@ -169,7 +169,7 @@ def write_hdr_csv(hdr_data, path):
 
             
 class Experiment:
-    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate="1M"):
+    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate=1000):
         self.running = True
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs}")
 
@@ -484,7 +484,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b {self.rate} -t 0 -J > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b {self.rate}K -t 0 -J > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         
