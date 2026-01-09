@@ -169,7 +169,7 @@ def write_hdr_csv(hdr_data, path):
 
             
 class Experiment:
-    def __init__(self, outpath, dut, logging, release, *pathconfigs):
+    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate="1M"):
         self.running = True
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs}")
 
@@ -178,6 +178,7 @@ class Experiment:
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
+        self.rate=rate
 
         if logging:
             masque_prefix = "RUST_LOG=trace "
@@ -407,7 +408,7 @@ class Experiment:
         print("Waiting so that all packets can arrive")
         self.running = False
             
-    def run(self, runtime=float("inf")):
+    def run_delay(self, runtime=float("inf")):
         print(f"Flush iptable rules for interfaces")
         os.system(f"ip netns exec client iptables --flush")
         os.system(f"ip netns exec server iptables --flush")
@@ -477,13 +478,13 @@ class Experiment:
         # start iperf3 server
         print("Starting iperf3 server")
         self.iperf3_server_handle = subprocess.Popen(
-            f"ip netns exec server iperf3 -s > {self.outpath}/iperf3_server_out 2> {self.outpath}/iperf3_server_err",
+            f"ip netns exec server iperf3 -s -J > {self.outpath}/iperf3_server_out 2> {self.outpath}/iperf3_server_err",
             shell=True)
 
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b 1M > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b {self.rate} -t 0 -J > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         
@@ -523,7 +524,7 @@ class Experiment:
         return f"\\Inner{self.get_tex_prefix}LrLoss"
 
     
-    def postprocess(self):
+    def postprocess_delay(self):
         print("Analyzing pcaps and extracting delay information")
         subprocess.Popen(f"RUST_LOG=info cargo run --bin pcap-delay -- {self.outpath}/client-tun.pcap {self.outpath}/server-tun.pcap --l3 > {self.outpath}/frame_delay.csv 2> {self.outpath}/pcap-delay.err", shell=True).wait()
 
@@ -570,7 +571,14 @@ class Experiment:
 
         loss_percent = {'lr': {}, 'rl': {}}
         loss_total = {'lr': {}, 'rl': {}}
+        throughput = {}
+        sent_bytes = {}
 
+        with open(outpath / "iperf3_server_out") as f:
+            iperf3_server_out = json.load(f)
+            measurement_duration = iperf3_server_out['end']['sum_received']['seconds']
+            goodput = iperf3_server_out['end']['sum_received']['bits_per_second']
+        
         for segment, impairment in self.pathconfigs:
             pkts['rx']['l'][segment] = iptables_get_packet_count(segment.ns_left, "INPUT", f"vl{segment}")
             pkts['tx']['l'][segment] = iptables_get_packet_count(segment.ns_left, "OUTPUT", f"vl{segment}")
@@ -599,6 +607,15 @@ class Experiment:
             out += f"\\newcommand\\Inner{prefix}Lr{segment_name}Total{{{loss_total['lr'][segment]}}}\n"
             out += f"\\newcommand\\Inner{prefix}Rl{segment_name}Total{{{loss_total['rl'][segment]}}}\n\n"
 
+            sent_bytes[segment] = iptables_get_bytes(segment.ns_left, "OUTPUT", f"vl{segment}")
+            throughput[segment] = 8 * sent_bytes[segment] / measurement_duration
+
+            out += f"\\newcommand\\SentBytes{prefix}{segment_name}{{{sent_bytes[segment]}}}\n"
+            out += f"\\newcommand\\Throughput{prefix}{segment_name}{{{(throughput[segment] / 10**6):.2f}}}\n"
+
+        out +=  f"\\newcommand\\Goodput{prefix}{{{(goodput / 10**6):.2f}}}\n"
+        out +=  f"\\newcommand\\Duration{prefix}{{{measurement_duration:.2f}}}\n"
+
         with open(outpath / filename, 'w') as f:
             f.write(out)
 
@@ -614,6 +631,20 @@ def iptables_get_packet_count(namespace, chain, interface):
                 .splitlines()
             )
         ).strip().split(" ")[0]
+    )
+
+def iptables_get_bytes(namespace, chain, interface):
+    print(f"Getting packet bytes for {chain} chain, on {interface} interface in {namespace} ns")
+    return int(
+        next(
+            filter(
+                lambda line: interface in line,
+                subprocess.check_output(
+                    ["ip", "netns", "exec", namespace, "iptables" ,"-L", chain, "-v", "--exact"])
+                .decode('ascii')
+                .splitlines()
+            )
+        ).strip().split("  ")[1]
     )
 
 def pcap_get_packet_count(file, dst):
@@ -635,7 +666,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     assert len(args.segments) == len(args.impairments), "Count of specified path segments and impairments do not match"
-
+    
     pathconfigs = list(zip(
         [PathSegment[seg] for seg in args.segments],
         [PathImpairments[imp] for imp in args.impairments]))
@@ -657,7 +688,7 @@ if __name__ == "__main__":
             e.destroy_network()
         case "run":
             print("Running experiment")
-            e.run()
+            e.run_delay()
         case "postprocess":
             print("Running postprocessing")
-            e.postprocess()
+            e.postprocess_delay()

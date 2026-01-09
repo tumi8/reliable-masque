@@ -86,10 +86,10 @@ if __name__ == "__main__":
                         e.create_network()
                     case "run":
                         print(f"Running experiment {outpath}")
-                        e.run(20)
+                        e.run_delay(200)
                     case "postprocess":
                         print(f"Postprocessing experiment {outpath}")
-                        e.postprocess()
+                        e.postprocess_delay()
                     case "destroy":
                         print(f"Destroying experiment network {outpath}")
                         e.destroy_network()
