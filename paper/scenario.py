@@ -4,6 +4,7 @@ import argparse
 from enum import Enum
 from experiment import Experiment, DuT, PathSegment, PathImpairments
 import pathlib
+import csv
 
 
 if __name__ == "__main__":
@@ -24,8 +25,19 @@ if __name__ == "__main__":
     xput_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
     xput_parser.add_argument("--logging", action="store_true")
     xput_parser.add_argument('-r', '--release', action='store_true')
-    
+
+    collect_parser = command_parser.add_parser("xput_collect", help="Collect throughput measurement results")
+    collect_parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
+    collect_parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
+    collect_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
+    collect_parser.add_argument("--logging", action="store_true")
+    collect_parser.add_argument('-r', '--release', action='store_true')
+
     args = parser.parse_args()
+
+    # from 256kbit/s to 8.3Gbit/s
+    offered_loads = [ 2**i for i in range(14,16) ]
+
 
     if args.command == "delay":
         logging = args.logging
@@ -121,9 +133,6 @@ if __name__ == "__main__":
             steps = [args.step]
 
 
-        # from 256kbit/s to 8.3Gbit/s
-        offered_loads = [ 2**i for i in range(14,16) ]
-
         if args.duts:
             duts = [DuT[dut] for dut in args.duts if DuT[dut] in duts]
         print(f"Running with DuTs {duts}")
@@ -169,3 +178,49 @@ if __name__ == "__main__":
                                 e.destroy_network()
                 print()
                 print()
+                
+    elif args.command == "xput_collect":
+        duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
+        path_segments = [PathSegment.first_direct]
+        impairments = [ [PathImpairments.normal],
+                        [PathImpairments.random_loss],
+                        [PathImpairments.burst_loss],
+                        [PathImpairments.high_delay] ]
+        steps = ["create", "run", "postprocess", "destroy"]
+        if args.step:
+            steps = [args.step]
+        if args.duts:
+            duts = [DuT[dut] for dut in args.duts if DuT[dut] in duts]
+        print(f"Running with DuTs {duts}")
+
+        if args.impairments:
+            impairments = [[PathImpairments[impairment]] for impairment in args.impairments if [PathImpairments[impairment]] in impairments]
+        print(f"Running with impairments {impairments}")
+        
+        for dut in duts:
+            for path_impairments in impairments:
+                throughput_data = []
+                for offered_load in offered_loads:
+                    outpath = pathlib.Path("./results_throughput") / \
+                        DuT(dut).name / \
+                        '-'.join([ impairment.name for impairment in path_impairments ]) / \
+                        str(offered_load)
+                    pathconfigs = list(zip(
+                        path_segments,
+                        path_impairments))
+                    with open(outpath / "goodput") as f:
+                        goodput = float(f.read())
+                    with open(outpath / "throughput") as f:
+                        throughput = float(f.read())
+                    throughput_data.append({'offered': throughput,
+                                            'forwarded': goodput})
+
+                    with open(pathlib.Path("./results_throughput") / \
+                        DuT(dut).name / \
+                        '-'.join([ impairment.name for impairment in path_impairments ]) / "throughput.csv", 'w', newline='') as f:
+                        writer = csv.DictWriter(f, fieldnames = ["offered", "forwarded"])
+                        writer.writeheader()
+                        for row in throughput_data:
+                            writer.writerow(row)
+
+                              

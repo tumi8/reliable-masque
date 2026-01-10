@@ -6,4 +6,5 @@
 .direnv
 
 results/
+results_throughput/
 paper/__pycache__
