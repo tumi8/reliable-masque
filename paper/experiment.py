@@ -57,6 +57,7 @@ class PathImpairments(IntEnum):
     burst_loss = auto()
     high_delay = auto()
     masque = auto ()
+    none = auto()
 
     @property
     def testcase(self):
@@ -76,6 +77,8 @@ class PathImpairments(IntEnum):
                 return "delay 30ms limit 2000"
             case PathImpairments.masque:
                 return "delay 5ms limit 500"
+            case PathImpairments.none:
+                return ""
 
 def terminate(proc_pid):
     try:
@@ -169,12 +172,13 @@ def write_hdr_csv(hdr_data, path):
 
             
 class Experiment:
-    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate=1000):
+    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate=1000, parallel=1):
         self.running = True
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs}")
 
         self.dut = dut
         self.outpath = outpath
+        self.parallel = parallel
         self.outpath.mkdir(parents=True, exist_ok=True)
 
         self.pathconfigs = pathconfigs[0]
@@ -484,7 +488,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b {self.rate}K -t 0 -J > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b {self.rate}K -t 0 -J --parallel {self.parallel} > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         
@@ -552,7 +556,7 @@ class Experiment:
         e2e_loss_percentage = (1 - (e2e_rx / e2e_tx)) * 100.0
 
         prefix = "".join([ p.replace("_", "").replace("-", "").capitalize() for p in outpath.parts ])
-        prefix = re.sub("\d", "", prefix)
+        prefix = re.sub(r'\d', "", prefix)
 
         out = f"\\newcommand\\Outer{prefix}Tx{{{e2e_tx}}}\n"
         out += f"\\newcommand\\Outer{prefix}Rx{{{e2e_rx}}}\n"

@@ -36,7 +36,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     # from 256kbit/s to 8.3Gbit/s
-    offered_loads = [ 2**i for i in range(14,16) ]
+    offered_loads = [ 10**6, 5 * 10**6, 10**7 ]
 
 
     if args.command == "delay":
@@ -124,7 +124,7 @@ if __name__ == "__main__":
     elif args.command == "xput":
         duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
         path_segments = [PathSegment.first_direct]
-        impairments = [ [PathImpairments.normal],
+        impairments = [ [PathImpairments.none],
                         [PathImpairments.random_loss],
                         [PathImpairments.burst_loss],
                         [PathImpairments.high_delay] ]
@@ -159,7 +159,8 @@ if __name__ == "__main__":
                                logging,
                                args.release,
                                pathconfigs,
-                               rate=offered_load)
+                               rate=offered_load,
+                               parallel=10)
                     for step in steps:
                         match step:
                             case "create":
