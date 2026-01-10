@@ -19,6 +19,11 @@ if __name__ == "__main__":
     delay_parser.add_argument('-r', '--release', action='store_true')
 
     xput_parser = command_parser.add_parser("xput", help="Run throughput measurement")
+    xput_parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
+    xput_parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
+    xput_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
+    xput_parser.add_argument("--logging", action="store_true")
+    xput_parser.add_argument('-r', '--release', action='store_true')
     
     args = parser.parse_args()
 
@@ -97,6 +102,7 @@ if __name__ == "__main__":
                         case "postprocess":
                             print(f"Postprocessing experiment {outpath}")
                             e.postprocess_delay()
+                            e.postprocess_loss_throughput()
                         case "destroy":
                             print(f"Destroying experiment network {outpath}")
                             e.destroy_network()
@@ -111,16 +117,30 @@ if __name__ == "__main__":
                         [PathImpairments.burst_loss],
                         [PathImpairments.high_delay] ]
         steps = ["create", "run", "postprocess", "destroy"]
+        if args.step:
+            steps = [args.step]
+
 
         # from 256kbit/s to 8.3Gbit/s
-        offered_loads = [ i for i in range(8,24) ]
+        offered_loads = [ 2**i for i in range(14,16) ]
+
+        if args.duts:
+            duts = [DuT[dut] for dut in args.duts if DuT[dut] in duts]
+        print(f"Running with DuTs {duts}")
+
+        if args.impairments:
+            impairments = [[PathImpairments[impairment]] for impairment in args.impairments if [PathImpairments[impairment]] in impairments]
+        print(f"Running with impairments {impairments}")
+        
+        logging = args.logging
         
         for dut in duts:
             for path_impairments in impairments:
                 for offered_load in offered_loads:
-                    outpath = pathlib.Path("./throughput") / \
+                    outpath = pathlib.Path("./results_throughput") / \
                         DuT(dut).name / \
-                        '-'.join([ impairment.name for impairment in path_impairments ])
+                        '-'.join([ impairment.name for impairment in path_impairments ]) / \
+                        str(offered_load)
                     pathconfigs = list(zip(
                         path_segments,
                         path_impairments))
@@ -140,10 +160,10 @@ if __name__ == "__main__":
                                 e.create_network()
                             case "run":
                                 print(f"Running experiment {outpath}")
-                                e.run_delay(200)
+                                e.run_delay(20)
                             case "postprocess":
                                 print(f"Postprocessing experiment {outpath}")
-                                e.postprocess_delay()
+                                e.postprocess_loss_throughput()
                             case "destroy":
                                 print(f"Destroying experiment network {outpath}")
                                 e.destroy_network()

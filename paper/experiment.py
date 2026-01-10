@@ -14,7 +14,7 @@ import os
 import json
 import psutil
 import numpy as np
-
+import re
 import csv
 
 class DuT(IntEnum):
@@ -478,7 +478,7 @@ class Experiment:
         # start iperf3 server
         print("Starting iperf3 server")
         self.iperf3_server_handle = subprocess.Popen(
-            f"ip netns exec server iperf3 -s -J > {self.outpath}/iperf3_server_out 2> {self.outpath}/iperf3_server_err",
+            f"ip netns exec server iperf3 -s -J -1 > {self.outpath}/iperf3_server_out 2> {self.outpath}/iperf3_server_err",
             shell=True)
 
         # start iperf3 client
@@ -522,7 +522,6 @@ class Experiment:
 
     def get_inner_loss_tex_macro(self):
         return f"\\Inner{self.get_tex_prefix}LrLoss"
-
     
     def postprocess_delay(self):
         print("Analyzing pcaps and extracting delay information")
@@ -541,7 +540,8 @@ class Experiment:
         hdr_data = hdr(cdf_data)
         print("Writing HDR to file")
         write_hdr_csv(hdr_data, self.outpath / "delay_hdr.csv")
-        
+
+    def postprocess_loss_throughput(self):
         print("Writing loss info to file")
         self.write_loss_info(self.outpath, "loss_info.tex")
         
@@ -552,6 +552,7 @@ class Experiment:
         e2e_loss_percentage = (1 - (e2e_rx / e2e_tx)) * 100.0
 
         prefix = "".join([ p.replace("_", "").replace("-", "").capitalize() for p in outpath.parts ])
+        prefix = re.sub("\d", "", prefix)
 
         out = f"\\newcommand\\Outer{prefix}Tx{{{e2e_tx}}}\n"
         out += f"\\newcommand\\Outer{prefix}Rx{{{e2e_rx}}}\n"
@@ -619,6 +620,13 @@ class Experiment:
         with open(outpath / filename, 'w') as f:
             f.write(out)
 
+        with open(outpath / "goodput", 'w') as f:
+            f.write(f"{(goodput / 10**6):.2f}")
+            
+        with open(outpath / "throughput", 'w') as f:
+            f.write(f"{(throughput[segment.first_direct] / 10**6):.2f}")
+
+
 def iptables_get_packet_count(namespace, chain, interface):
     print(f"Getting packet counts for {chain} chain, on {interface} interface in {namespace} ns")
     return int(
@@ -630,7 +638,7 @@ def iptables_get_packet_count(namespace, chain, interface):
                 .decode('ascii')
                 .splitlines()
             )
-        ).strip().split(" ")[0]
+        ).strip().split()[0]
     )
 
 def iptables_get_bytes(namespace, chain, interface):
@@ -644,7 +652,7 @@ def iptables_get_bytes(namespace, chain, interface):
                 .decode('ascii')
                 .splitlines()
             )
-        ).strip().split("  ")[1]
+        ).strip().split()[1]
     )
 
 def pcap_get_packet_count(file, dst):
@@ -692,3 +700,4 @@ if __name__ == "__main__":
         case "postprocess":
             print("Running postprocessing")
             e.postprocess_delay()
+            e.postprocess_loss_throughput()
