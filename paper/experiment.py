@@ -201,13 +201,13 @@ class Experiment:
                 
             case DuT.openvpn_udp:
                 # set MTU?
-                self.server_command = f"{masque_prefix}ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --topology subnet --ifconfig 192.168.200.1 255.255.255.0 --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"{masque_prefix}ip netns exec client openvpn --dev tun_client  --remote 192.168.101.1 1194 udp --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"{masque_prefix}ip netns exec server openvpn --dev tun_server --remote 192.168.101.2 1194 udp --topology subnet --ifconfig 192.168.200.1 255.255.255.0 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"{masque_prefix}ip netns exec client openvpn --dev tun_client  --remote 192.168.101.1 1194 udp --topology subnet --ifconfig 192.168.200.2 255.255.255.0 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.openvpn_tcp:
                 # set MTU?
-                self.server_command = f"ip netns exec server openvpn --proto tcp-server --dev tun_server --remote 192.168.101.2 1194 tcp-server --topology subnet --ifconfig 192.168.200.1 255.255.255.0 --verb 9 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
-                self.client_command = f"ip netns exec client openvpn --proto tcp-client --dev tun_client --remote 192.168.101.1 1194 tcp-client --topology subnet --ifconfig 192.168.200.2 255.255.255.0 --verb 9 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
+                self.server_command = f"ip netns exec server openvpn --proto tcp-server --dev tun_server --remote 192.168.101.2 1194 tcp-server --topology subnet --ifconfig 192.168.200.1 255.255.255.0 > {self.outpath}/openvpn_server_out 2> {self.outpath}/openvpn_server_err"
+                self.client_command = f"ip netns exec client openvpn --proto tcp-client --dev tun_client --remote 192.168.101.1 1194 tcp-client --topology subnet --ifconfig 192.168.200.2 255.255.255.0 > {self.outpath}/openvpn_client_out 2> {self.outpath}/openvpn_client_err"
                 
             case DuT.datagrams:
                 self.server_command = f"{masque_prefix}ip netns exec server cargo run {release_flag} --bin masque-server -- --cert quiche/examples/cert.crt --key quiche/examples/cert.key --listen 192.168.101.1:10443 --ip-addr 192.168.200.1 > {self.outpath}/masque_server_out 2> {self.outpath}/masque_server_err"

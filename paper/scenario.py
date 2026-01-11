@@ -38,10 +38,11 @@ if __name__ == "__main__":
     match (args.duts[0], args.impairments[0]):
         case ("openvpn_udp", _):
             # max ~350mbit/s
-            offered_loads = range(50 * 10**3, 500 * 10**3, 50 * 10**3)
+            #offered_loads = range(50 * 10**3, 1001 * 10**3, 50 * 10**3)
+            offered_loads = range(250 * 10**3, 3001 * 10**3, 250 * 10**3)
         case ("datagrams", "none"):
             # max ~700mbit/s
-            offered_loads = range(50 * 10**3, 800 * 10**3, 50 * 10**3)
+            offered_loads = range(250 * 10**3, 1501 * 10**3, 250 * 10**3)
         case ("datagrams", "random_loss"):
             # max ~1mbit/s
             offered_loads = range(250, 3001, 250)
