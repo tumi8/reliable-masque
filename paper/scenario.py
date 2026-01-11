@@ -50,7 +50,7 @@ if __name__ == "__main__":
             # max ~1mbit/s
             offered_loads = range(250, 3001, 250)
         case ("wireguard", _):
-            offered_loads = range(250 * 10**3, 7 * 10**6, 250 * 10**3)
+            offered_loads = range(500 * 10**3, 5001 * 10**3, 500 * 10**3)
 
 
     if args.command == "delay":
