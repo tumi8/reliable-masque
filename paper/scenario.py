@@ -35,8 +35,21 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    # from 256kbit/s to 8.3Gbit/s
-    offered_loads = [ 10**6, 5 * 10**6, 10**7 ]
+    match (args.duts[0], args.impairments[0]):
+        case ("openvpn_udp", _):
+            # max ~350mbit/s
+            offered_loads = range(50 * 10**3, 500 * 10**3, 50 * 10**3)
+        case ("datagrams", "none"):
+            # max ~700mbit/s
+            offered_loads = range(50 * 10**3, 800 * 10**3, 50 * 10**3)
+        case ("datagrams", "random_loss"):
+            # max ~1mbit/s
+            offered_loads = range(250, 3001, 250)
+        case ("datagrams", "burst_loss"):
+            # max ~1mbit/s
+            offered_loads = range(250, 3001, 250)
+        case ("wireguard", _):
+            offered_loads = range(250 * 10**3, 7 * 10**6, 250 * 10**3)
 
 
     if args.command == "delay":
@@ -160,7 +173,7 @@ if __name__ == "__main__":
                                args.release,
                                pathconfigs,
                                rate=offered_load,
-                               parallel=10)
+                               parallel=1)
                     for step in steps:
                         match step:
                             case "create":
@@ -186,7 +199,9 @@ if __name__ == "__main__":
         impairments = [ [PathImpairments.normal],
                         [PathImpairments.random_loss],
                         [PathImpairments.burst_loss],
-                        [PathImpairments.high_delay] ]
+                        [PathImpairments.high_delay],
+                        [PathImpairments.none],
+                       ]
         steps = ["create", "run", "postprocess", "destroy"]
         if args.step:
             steps = [args.step]
@@ -209,9 +224,9 @@ if __name__ == "__main__":
                     pathconfigs = list(zip(
                         path_segments,
                         path_impairments))
-                    with open(outpath / "goodput") as f:
+                    with open(outpath / "e2e_goodput") as f:
                         goodput = float(f.read())
-                    with open(outpath / "throughput") as f:
+                    with open(outpath / "e2e_throughput") as f:
                         throughput = float(f.read())
                     throughput_data.append({'offered': throughput,
                                             'forwarded': goodput})

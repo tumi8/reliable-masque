@@ -582,7 +582,10 @@ class Experiment:
         with open(outpath / "iperf3_server_out") as f:
             iperf3_server_out = json.load(f)
             measurement_duration = iperf3_server_out['end']['sum_received']['seconds']
-            goodput = iperf3_server_out['end']['sum_received']['bits_per_second']
+            e2e_goodput = iperf3_server_out['end']['sum_received']['bits_per_second']
+        with open(outpath / "iperf3_client_out") as f:
+            iperf3_client_out = json.load(f)
+            e2e_throughput = iperf3_client_out['end']['sum_sent']['bits_per_second']
         
         for segment, impairment in self.pathconfigs:
             pkts['rx']['l'][segment] = iptables_get_packet_count(segment.ns_left, "INPUT", f"vl{segment}")
@@ -618,17 +621,17 @@ class Experiment:
             out += f"\\newcommand\\SentBytes{prefix}{segment_name}{{{sent_bytes[segment]}}}\n"
             out += f"\\newcommand\\Throughput{prefix}{segment_name}{{{(throughput[segment] / 10**6):.2f}}}\n"
 
-        out +=  f"\\newcommand\\Goodput{prefix}{{{(goodput / 10**6):.2f}}}\n"
+        out +=  f"\\newcommand\\Goodput{prefix}{{{(e2e_goodput / 10**6):.2f}}}\n"
         out +=  f"\\newcommand\\Duration{prefix}{{{measurement_duration:.2f}}}\n"
 
         with open(outpath / filename, 'w') as f:
             f.write(out)
 
-        with open(outpath / "goodput", 'w') as f:
-            f.write(f"{(goodput / 10**6):.2f}")
+        with open(outpath / "e2e_goodput", 'w') as f:
+            f.write(f"{e2e_goodput}")
             
-        with open(outpath / "throughput", 'w') as f:
-            f.write(f"{(throughput[segment.first_direct] / 10**6):.2f}")
+        with open(outpath / "e2e_throughput", 'w') as f:
+            f.write(f"{e2e_throughput}")
 
 
 def iptables_get_packet_count(namespace, chain, interface):
