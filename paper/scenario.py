@@ -6,16 +6,234 @@ from experiment import Experiment, DuT, PathSegment, PathImpairments
 import pathlib
 import csv
 
+class Scenario():
+    def filter_args(self):
+        if self.args.duts:
+            self.duts = [DuT[dut] for dut in args.duts if DuT[dut] in self.duts]
+            print(f"Running with DuTs {self.duts}")
+            
+        if self.args.impairments:
+            impairments = [[PathImpairments[impairment]] for impairment in args.impairments if [PathImpairments[impairment]] in self.impairments]
+            print(f"Running with impairments {self.impairments}")
+            steps = ["create", "run", "postprocess", "destroy"]
+            
+        if self.args.step:
+            steps = [self.args.step]
+            print(f"Running steps {steps}")
 
+class DelayScenario(Scenario):
+    def __init__(self, args):
+        self.args = args
+        match self.args.scenario:
+            case "none":
+                self.duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
+                self.path_segments = [PathSegment.first_direct]
+                self.impairments = [ [pi] for pi in PathImpairments if pi.testcase]
+            case "retransmissions":
+                self.duts = [DuT.openvpn_tcp, DuT.streams]
+                self.path_segments = [PathSegment.first_direct]
+                self.impairments = [ [pi] for pi in PathImpairments if pi.testcase ]
+            case "fec":
+                self.duts = [DuT.fec]
+                self.path_segments = [PathSegment.first_direct]
+                self.impairments = [ [pi] for pi in PathImpairments if pi.testcase]
+            case "multipath":
+                self.duts = [DuT.multipath]
+                self.path_segments = [PathSegment.first_direct, PathSegment.second_direct]
+                self.impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments if pi.testcase ]
+            case "diversity":
+                self.duts = [DuT.masque_paths]
+                self.path_segments = list(PathSegment) #all
+                self.impairments = [ [PathImpairments.high_delay, # p1
+                                      PathImpairments.normal, # p2
+                                      PathImpairments.masque, # p3
+                                      PathImpairments.normal, # p4
+                                      PathImpairments.masque, # p5
+                                      ]]
+            case _:
+                raise ValueError("unsupported argument")
+            
+        self.filter_args()
+
+    def run(self):
+        for dut in self.duts:
+            for path_impairments in self.impairments:
+                outpath = pathlib.Path("./results") / \
+                    self.args.scenario / \
+                    DuT(dut).name / \
+                    '-'.join([ impairment.name for impairment in self.path_impairments ])
+                pathconfigs = list(zip(
+                    self.path_segments,
+                    path_impairments))
+
+                e = Experiment(outpath,
+                               dut,
+                               args.logging,
+                               args.release,
+                               pathconfigs)
+
+                for step in self.steps:
+                    match step:
+                        case "create":
+                            print(f"Initializing experiment {outpath}")
+
+                            print(f"Creating experiment network for {outpath}")
+                            e.create_network()
+                        case "run":
+                            print(f"Running experiment {outpath}")
+                            e.run_delay(200)
+                        case "postprocess":
+                            print(f"Postprocessing experiment {outpath}")
+                            e.postprocess_delay()
+                            e.postprocess_loss_throughput()
+                        case "destroy":
+                            print(f"Destroying experiment network {outpath}")
+                            e.destroy_network()
+            print()
+            print()
+
+    class ThroughputScenario(Scenario):
+        def __init__(self, args):
+            self.args = args
+            self.duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
+            self.path_segments = [PathSegment.first_direct]
+            self.impairments = [ [PathImpairments.none],
+                                 [PathImpairments.random_loss],
+                                 [PathImpairments.burst_loss],
+                                 [PathImpairments.high_delay] ]
+            steps = ["create", "run", "postprocess", "destroy"]
+            self.filter_args()
+            match (self.args.duts[0], self.args.impairments[0]):
+                case ("openvpn_udp", _):
+                    # max ~350mbit/s
+                    #offered_loads = range(50 * 10**3, 1001 * 10**3, 50 * 10**3)
+                    self.offered_loads = range(250 * 10**3, 3001 * 10**3, 250 * 10**3)
+                case ("datagrams", "none"):
+                    # max ~700mbit/s
+                    self.offered_loads = range(250 * 10**3, 1501 * 10**3, 250 * 10**3)
+                case ("datagrams", "random_loss"):
+                    # max ~1mbit/s
+                    self.offered_loads = range(250, 3001, 250)
+                case ("datagrams", "burst_loss"):
+                    # max ~1mbit/s
+                    self.offered_loads = range(250, 3001, 250)
+                case ("wireguard", _):
+                    self.offered_loads = range(500 * 10**3, 5001 * 10**3, 500 * 10**3)
+
+        def run(self):
+            for dut in self.duts:
+                for path_impairments in self.impairments:
+                    for offered_load in self.offered_loads:
+                        outpath = pathlib.Path("./results_throughput") / \
+                            DuT(dut).name / \
+                            '-'.join([ impairment.name for impairment in self.path_impairments ]) / \
+                            str(self.offered_load)
+                        pathconfigs = list(zip(
+                            self.path_segments,
+                            path_impairments))
+
+                        e = Experiment(outpath,
+                                   dut,
+                                   self.args.logging,
+                                   self.args.release,
+                                   pathconfigs,
+                                   rate=offered_load,
+                                   parallel=1)
+                        for step in self.steps:
+                            match step:
+                                case "create":
+                                    print(f"Initializing experiment {outpath}")
+                                    print(f"Creating experiment network for {outpath}")
+                                    e.create_network()
+                                case "run":
+                                    print(f"Running experiment {outpath}")
+                                    e.run_delay(20)
+                                case "postprocess":
+                                    print(f"Postprocessing experiment {outpath}")
+                                    e.postprocess_loss_throughput()
+                                case "destroy":
+                                    print(f"Destroying experiment network {outpath}")
+                                    e.destroy_network()
+                    print()
+                    print()
+
+    class ThroughputAggregateScenario(ThroughputScenario):
+        def run(self):
+            for dut in duts:
+                for path_impairments in impairments:
+                    throughput_data = []
+                    for offered_load in offered_loads:
+                        outpath = pathlib.Path("./results_throughput") / \
+                            DuT(dut).name / \
+                            '-'.join([ impairment.name for impairment in path_impairments ]) / \
+                            str(offered_load)
+                        pathconfigs = list(zip(
+                            path_segments,
+                            path_impairments))
+                        with open(outpath / "e2e_goodput") as f:
+                            goodput = float(f.read())
+                        with open(outpath / "e2e_throughput") as f:
+                            throughput = float(f.read())
+                        throughput_data.append({'offered': throughput,
+                                                'forwarded': goodput})
+
+                        with open(pathlib.Path("./results_throughput") / \
+                            DuT(dut).name / \
+                            '-'.join([ impairment.name for impairment in path_impairments ]) / "throughput.csv", 'w', newline='') as f:
+                            writer = csv.DictWriter(f, fieldnames = ["offered", "forwarded"])
+                            writer.writeheader()
+                            for row in throughput_data:
+                                writer.writerow(row)
+
+    class TcpScenario(Scenario):
+        def __init__(self, args):
+            self.args = args
+            match self.args.scenario:
+                case "none":
+                    self.duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
+                    self.path_segments = [PathSegment.first_direct]
+                    self.impairments = [ [pi] for pi in PathImpairments if pi.testcase]
+                case "retransmissions":
+                    self.duts = [DuT.openvpn_tcp, DuT.streams]
+                    self.path_segments = [PathSegment.first_direct]
+                    self.impairments = [ [pi] for pi in PathImpairments if pi.testcase ]
+                case "fec":
+                    self.duts = [DuT.fec]
+                    self.path_segments = [PathSegment.first_direct]
+                    self.impairments = [ [pi] for pi in PathImpairments if pi.testcase]
+                case "multipath":
+                    self.duts = [DuT.multipath]
+                    self.path_segments = [PathSegment.first_direct, PathSegment.second_direct]
+                    self.impairments = [ [PathImpairments.normal, pi] for pi in PathImpairments if pi.testcase ]
+                case "diversity":
+                    self.duts = [DuT.masque_paths]
+                    self.path_segments = list(PathSegment) #all
+                    self.impairments = [ [PathImpairments.high_delay, # p1
+                                          PathImpairments.normal, # p2
+                                          PathImpairments.masque, # p3
+                                          PathImpairments.normal, # p4
+                                          PathImpairments.masque, # p5
+                                          ]]
+                case _:
+                    raise ValueError("unsupported argument")
+            
+            steps = ["create", "run", "postprocess", "destroy"]
+
+            self.filter_args()
+
+    class TcpAggregateScenario(Scenario):
+        pass
+    
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Run scenario")
     command_parser = parser.add_subparsers(help="Command help", dest="command")
 
     command_parsers = []
     command_parsers.append(command_parser.add_parser("delay", help="Perform delay and loss measurements"))
-    command_parsers.append(command_parser.add_parser("xput", help="Run throughput measurement"))
-    command_parsers.append(command_parser.add_parser("xput_collect", help="Collect throughput measurement results"))
+    command_parsers.append(command_parser.add_parser("throuhgput", help="Run throughput measurement"))
+    command_parsers.append(command_parser.add_parser("throughput_aggregate", help="Collect throughput measurement results"))
     command_parsers.append(command_parser.add_parser("tcp", help="Perform TCP throughput measurement"))
+    command_parsers.append(command_parser.add_parser("tcp_aggregate", help="Perform TCP throughput measurement"))
 
     for cmd_parser in command_parsers:
         cmd_parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
@@ -26,6 +244,20 @@ if __name__ == "__main__":
         cmd_parser.add_argument('-r', '--release', action='store_true')
 
     args = parser.parse_args()
+
+    match args.command:
+        case "delay":
+            scenario = DelayScenario(args)
+        case "throuhgput":
+            scenario = ThrouhgputScenario(args)
+        case "throughput_aggregate":
+            scenario = ThroughputAggregateScenario(args)
+        case "tcp":
+            scenario = TcpScenario(args)
+        case "tcp_aggregate":
+            scenario = TcpAggregateScenario(args)
+
+    scenario.run()
 
     match (args.duts[0], args.impairments[0]):
         case ("openvpn_udp", _):
@@ -127,7 +359,7 @@ if __name__ == "__main__":
             print()
             print()
 
-    elif args.command == "xput":
+    elif args.command == "throughput":
         duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
         path_segments = [PathSegment.first_direct]
         impairments = [ [PathImpairments.none],
@@ -186,7 +418,7 @@ if __name__ == "__main__":
                 print()
                 print()
                 
-    elif args.command == "xput_collect":
+    elif args.command == "throughput_aggregate":
         duts = [DuT.wireguard, DuT.openvpn_udp, DuT.datagrams]
         path_segments = [PathSegment.first_direct]
         impairments = [ [PathImpairments.normal],
