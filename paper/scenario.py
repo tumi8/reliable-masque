@@ -230,7 +230,7 @@ if __name__ == "__main__":
 
     command_parsers = []
     command_parsers.append(command_parser.add_parser("delay", help="Perform delay and loss measurements"))
-    command_parsers.append(command_parser.add_parser("throuhgput", help="Run throughput measurement"))
+    command_parsers.append(command_parser.add_parser("throughput", help="Run throughput measurement"))
     command_parsers.append(command_parser.add_parser("throughput_aggregate", help="Collect throughput measurement results"))
     command_parsers.append(command_parser.add_parser("tcp", help="Perform TCP throughput measurement"))
     command_parsers.append(command_parser.add_parser("tcp_aggregate", help="Perform TCP throughput measurement"))
@@ -248,8 +248,8 @@ if __name__ == "__main__":
     match args.command:
         case "delay":
             scenario = DelayScenario(args)
-        case "throuhgput":
-            scenario = ThrouhgputScenario(args)
+        case "throughput":
+            scenario = ThroughputScenario(args)
         case "throughput_aggregate":
             scenario = ThroughputAggregateScenario(args)
         case "tcp":
