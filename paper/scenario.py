@@ -11,27 +11,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser("Run scenario")
     command_parser = parser.add_subparsers(help="Command help", dest="command")
 
-    delay_parser = command_parser.add_parser("delay", help="Perform delay and loss measurements")
-    delay_parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
-    delay_parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
-    delay_parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
-    delay_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
-    delay_parser.add_argument("--logging", action="store_true")
-    delay_parser.add_argument('-r', '--release', action='store_true')
+    command_parsers = []
+    command_parsers.append(command_parser.add_parser("delay", help="Perform delay and loss measurements"))
+    command_parsers.append(command_parser.add_parser("xput", help="Run throughput measurement"))
+    command_parsers.append(command_parser.add_parser("xput_collect", help="Collect throughput measurement results"))
+    command_parsers.append(command_parser.add_parser("tcp", help="Perform TCP throughput measurement"))
 
-    xput_parser = command_parser.add_parser("xput", help="Run throughput measurement")
-    xput_parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
-    xput_parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
-    xput_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
-    xput_parser.add_argument("--logging", action="store_true")
-    xput_parser.add_argument('-r', '--release', action='store_true')
-
-    collect_parser = command_parser.add_parser("xput_collect", help="Collect throughput measurement results")
-    collect_parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
-    collect_parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
-    collect_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
-    collect_parser.add_argument("--logging", action="store_true")
-    collect_parser.add_argument('-r', '--release', action='store_true')
+    for cmd_parser in command_parsers:
+        cmd_parser.add_argument("scenario", choices=["none", "retransmissions", "fec", "multipath", "diversity"])
+        cmd_parser.add_argument("--duts", choices=DuT.__members__.keys(), nargs="*")
+        cmd_parser.add_argument("--impairments", choices=PathImpairments.__members__.keys(), nargs="*")
+        cmd_parser.add_argument("--step", choices=["create", "run", "postprocess", "destroy"])
+        cmd_parser.add_argument("--logging", action="store_true")
+        cmd_parser.add_argument('-r', '--release', action='store_true')
 
     args = parser.parse_args()
 
