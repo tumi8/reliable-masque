@@ -223,10 +223,12 @@ class TcpScenario(Scenario):
 
         self.filter_args()
 
+        self.range_max = 3
+
     def run(self):
         for dut in self.duts:
             for path_impairments in self.impairments:
-                for i in range(0, 3):
+                for i in range(0, self.range_max):
                     outpath = pathlib.Path("./results_tcp") / \
                         self.args.scenario / \
                         DuT(dut).name / \
@@ -265,10 +267,12 @@ class TcpScenario(Scenario):
 
 class TcpAggregateScenario(TcpScenario):
     def run(self):
+        tex = ""
+        exp_no = 0
         for dut in self.duts:
             for path_impairments in self.impairments:
                 tcp_data = []
-                for i in range(0, 3):
+                for i in range(0, self.range_max):
                     outpath = pathlib.Path("./results_tcp") / \
                         self.args.scenario / \
                         DuT(dut).name / \
@@ -283,16 +287,32 @@ class TcpAggregateScenario(TcpScenario):
                     tcp_data.append({'iteration': i,
                                      'throughput': goodput})
 
-                with open(pathlib.Path("./results_tcp") / \
-                          self.args.scenario / \
-                          DuT(dut).name / \
-                          '-'.join([ impairment.name for impairment in path_impairments ]) \
-                          / "throughput.csv", 'w', newline='') as f:
+                throughput_csv_path = pathlib.Path("./results_tcp") / \
+                    self.args.scenario / \
+                    DuT(dut).name / \
+                    '-'.join([ impairment.name for impairment in path_impairments ]) \
+                    / "throughput.csv"
+                with open(throughput_csv_path, 'w', newline='') as f:
                     writer = csv.DictWriter(f, fieldnames = ["iteration", "throughput"])
                     writer.writeheader()
                     for row in tcp_data:
                         writer.writerow(row)
-    
+
+                tex += fr"""
+\addplot[
+      only marks,
+    ] table [
+      col sep=comma,
+      x expr={exp_no} + 0.33 + \thisrow{{iteration}} / {3 * self.range_max},
+      y expr=\thisrow{{throughput}} / 1000000,
+    ] {{{throughput_csv_path}}};
+    \node[anchor=east, rotate=90] at (axis cs:{exp_no}.5, -300) {{{self.args.scenario} {'-'.join ([ impairment.name.replace("_", " ") for impairment in path_impairments ])}}};
+"""
+                exp_no += 1
+                
+        with open("./results_tcp/tcp_plot.tex", "w" ) as f:
+            f.write(tex)
+                
 if __name__ == "__main__":
     parser = argparse.ArgumentParser("Run scenario")
     command_parser = parser.add_subparsers(help="Command help", dest="command")
