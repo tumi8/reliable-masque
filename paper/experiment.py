@@ -172,7 +172,7 @@ def write_hdr_csv(hdr_data, path):
 
             
 class Experiment:
-    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate=1000, parallel=1):
+    def __init__(self, outpath, dut, logging, release, *pathconfigs, rate=1000, parallel=1, udp=True):
         self.running = True
         print(f"Running experiment with dut {dut.name} and pathconfigs {pathconfigs}")
 
@@ -180,6 +180,10 @@ class Experiment:
         self.outpath = outpath
         self.parallel = parallel
         self.outpath.mkdir(parents=True, exist_ok=True)
+        if udp:
+            self.udp_flag = "-u"
+        else:
+            self.udp_flag = ""
 
         self.pathconfigs = pathconfigs[0]
         self.rate=rate
@@ -488,7 +492,7 @@ class Experiment:
         # start iperf3 client
         print("Starting iperf3 client")
         self.iperf3_client_handle = subprocess.Popen(
-            f"ip netns exec client iperf3 -c 192.168.200.1 -u -b {self.rate}K -t 0 -J --parallel {self.parallel} > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
+            f"ip netns exec client iperf3 -c 192.168.200.1 {self.udp_flag} -b {self.rate}K -t 0 -J --parallel {self.parallel} > {self.outpath}/iperf3_client_out 2> {self.outpath}/iperf3_client_err",
             shell=True)
 
         
@@ -633,6 +637,9 @@ class Experiment:
         with open(outpath / "e2e_throughput", 'w') as f:
             f.write(f"{e2e_throughput}")
 
+    def delete_pcaps(self, outpath):
+        (outpath / "client-tun.pcap").unlink()
+        (outpath / "server-tun.pcap").unlink()
 
 def iptables_get_packet_count(namespace, chain, interface):
     print(f"Getting packet counts for {chain} chain, on {interface} interface in {namespace} ns")
