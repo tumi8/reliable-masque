@@ -497,9 +497,9 @@ class Experiment:
 
         
         # check commands
-        atexit.register(self.shutdown)
-        signal.signal(signal.SIGTERM, self.shutdown)
-        signal.signal(signal.SIGINT, self.shutdown)
+        # atexit.register(self.shutdown)
+        # signal.signal(signal.SIGTERM, self.shutdown)
+        # signal.signal(signal.SIGINT, self.shutdown)
         start_time = time.time()
         while True:
             time.sleep(2)

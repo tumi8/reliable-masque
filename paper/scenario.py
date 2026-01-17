@@ -13,9 +13,8 @@ class Scenario():
             print(f"Running with DuTs {self.duts}")
             
         if self.args.impairments:
-            impairments = [[PathImpairments[impairment]] for impairment in args.impairments if [PathImpairments[impairment]] in self.impairments]
+            impairments = [[PathImpairments[impairment]] for impairment in self.args.impairments if [PathImpairments[impairment]] in self.impairments]
             print(f"Running with impairments {self.impairments}")
-            steps = ["create", "run", "postprocess", "destroy"]
             
         if self.args.step:
             self.steps = [self.args.step]
@@ -306,11 +305,11 @@ class TcpAggregateScenario(TcpScenario):
       x expr={exp_no} + 0.33 + \thisrow{{iteration}} / {3 * self.range_max},
       y expr=\thisrow{{throughput}} / 1000000,
     ] {{{throughput_csv_path}}};
-    \node[anchor=east, rotate=90] at (axis cs:{exp_no}.5, -300) {{{self.args.scenario} {'-'.join ([ impairment.name.replace("_", " ") for impairment in path_impairments ])}}};
+    \node[anchor=east, rotate=90] at (axis cs:{exp_no}.5, 0) [xshift=-2cm] {{{DuT(dut).name.replace("_", " ")} {'-'.join ([ impairment.name.replace("_", " ") for impairment in path_impairments ])}}};
 """
                 exp_no += 1
                 
-        with open("./results_tcp/tcp_plot.tex", "w" ) as f:
+        with open(pathlib.Path("./results_tcp") / self.args.scenario / "tcp_plot.tex", "w" ) as f:
             f.write(tex)
                 
 if __name__ == "__main__":
