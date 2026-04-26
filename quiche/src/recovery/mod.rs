@@ -53,10 +53,18 @@ pub use self::rtt::RttStats;
 
 // Loss Recovery
 const INITIAL_PACKET_THRESHOLD: u64 = 3;
-
-const MAX_PACKET_THRESHOLD: u64 = 20;
-
 const INITIAL_TIME_THRESHOLD: f64 = 9.0 / 8.0;
+
+//
+// Time threshold overhead used to calculate the loss time.
+//
+// The actual threshold is calcualted as 1 + INITIAL_TIME_THRESHOLD_OVERHEAD and
+// equivalent to INITIAL_TIME_THRESHOLD.
+const INITIAL_TIME_THRESHOLD_OVERHEAD: f64 = 1.0 / 8.0;
+// # Experiment: enable_relaxed_loss_threshold
+//
+// The factor by which to increase the time threshold on spurious loss.
+const TIME_THRESHOLD_OVERHEAD_MULTIPLIER: f64 = 2.0;
 
 pub const GRANULARITY: Duration = Duration::from_millis(1);
 
@@ -200,8 +208,13 @@ impl RecoveryEpoch {
     }
 
     fn detect_lost_packets(
-        &mut self, loss_delay: Duration, pkt_thresh: u64, now: Instant,
-        trace_id: &str, epoch: Epoch, rtt: Duration,
+        &mut self,
+        loss_delay: Duration,
+        pkt_thresh: Option<u64>,
+        now: Instant,
+        trace_id: &str,
+        epoch: Epoch,
+        rtt: Duration,
     ) -> LossDetectionResult {
         self.loss_time = None;
 
@@ -229,9 +242,12 @@ impl RecoveryEpoch {
 
         for unacked in unacked_iter {
             // Mark packet as lost, or set time when it should be marked.
-            if unacked.time_sent <= lost_send_time ||
-                largest_acked >= unacked.pkt_num + pkt_thresh
-            {
+            let loss_by_time = unacked.time_sent <= lost_send_time;
+            let loss_by_pkt = match pkt_thresh {
+                Some(pkt_thresh) => largest_acked >= unacked.pkt_num + pkt_thresh,
+                None => false,
+            };
+            if loss_by_time || loss_by_pkt {
                 self.lost_frames.extend(unacked.frames.drain(..));
 
                 unacked.time_lost = Some(now);
@@ -337,9 +353,17 @@ pub struct Recovery {
 
     pub lost_spurious_count: usize,
 
-    pkt_thresh: u64,
+    pkt_thresh: Option<u64>,
 
     time_thresh: f64,
+
+    // Disable pkt_thresh on the first loss and then double
+    // time_thresh on subsequent loss.
+    //
+    // The actual threshold is calculated as `1.0 +
+    // INITIAL_TIME_THRESHOLD_OVERHEAD` and equivalent to the initial value
+    // of INITIAL_TIME_THRESHOLD.
+    time_thresh_overhead: f64,
 
     bytes_in_flight: usize,
 
@@ -397,9 +421,11 @@ impl Recovery {
 
             lost_spurious_count: 0,
 
-            pkt_thresh: INITIAL_PACKET_THRESHOLD,
+            pkt_thresh: Some(INITIAL_PACKET_THRESHOLD),
 
             time_thresh: INITIAL_TIME_THRESHOLD,
+
+            time_thresh_overhead: INITIAL_TIME_THRESHOLD_OVERHEAD,
 
             bytes_in_flight: 0,
 
@@ -547,9 +573,18 @@ impl Recovery {
         );
 
         self.lost_spurious_count += spurious_losses;
-        if let Some(thresh) = spurious_pkt_thresh {
-            self.pkt_thresh =
-                self.pkt_thresh.max(thresh.min(MAX_PACKET_THRESHOLD));
+        if spurious_pkt_thresh.is_some() {
+            if self.pkt_thresh.is_some() {
+                // Disable packet threshold on first spurious loss.
+                self.pkt_thresh = None;
+            } else {
+                // Double time threshold but cap it at `1.0`, which ends up
+                // being 2x the RTT.
+                self.time_thresh_overhead *= TIME_THRESHOLD_OVERHEAD_MULTIPLIER;
+                self.time_thresh_overhead = self.time_thresh_overhead.min(1.0);
+
+                self.time_thresh = 1.0 + self.time_thresh_overhead;
+            }
         }
 
         // Undo congestion window update.
@@ -1923,7 +1958,7 @@ mod tests {
         let mut acked = ranges::RangeSet::default();
         acked.insert(0..2);
 
-        assert_eq!(r.pkt_thresh, INITIAL_PACKET_THRESHOLD);
+        assert_eq!(r.pkt_thresh, Some(INITIAL_PACKET_THRESHOLD));
 
         assert_eq!(
             r.on_ack_received(
@@ -1945,8 +1980,9 @@ mod tests {
         assert_eq!(r.congestion.lost_count, 1);
         assert_eq!(r.lost_spurious_count, 1);
 
-        // Packet threshold was increased.
-        assert_eq!(r.pkt_thresh, 4);
+        // Packet threshold was disabled by the relaxed
+        // loss threshold on the first spurious loss.
+        assert_eq!(r.pkt_thresh, None);
 
         // Wait 1 RTT.
         now += rtt_stats.rtt();
