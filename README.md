@@ -1,3 +1,19 @@
+Reliable Virtual Private Network with MASQUE
+=====
+
+The paper is open access under the following DOI:
+
+[![DOI](https://zenodo.org/badge/doi/10.1145/3822163.3827940.svg)](https://doi.org/10.1145/3822163.3827940)
+
+Evaluation scripts can be found in the `paper/` directory.
+They use the `pos` tool, part of the SLICES research infrastructure.
+
+We thank Christoph Probst, Jonas Fromm, and Quentin De Coninck for their work on MASQUE and multipath quiche.
+  
+Our work was funded by the Deutsche Forschungsgemeinschaft (DFG, German Research Foundation), projects HyperNIC (503359370) and SLICES-SUSTAINABILITY (566292327), by the EU Horizon Europe programme, project GreenDIGIT (101131207), by the German Federal Ministry of Research, Technology and Space (BMFTR), project 6G-life (16KIS2414), and by the Bavarian Ministry of Regional Development and Energy, project 6G Future Lab Bavaria. Results presented in this publication were obtained using the SLICES-DE research infrastructure.
+
+--------
+
 ![quiche](quiche.svg)
 
 [![crates.io](https://img.shields.io/crates/v/quiche.svg)](https://crates.io/crates/quiche)
