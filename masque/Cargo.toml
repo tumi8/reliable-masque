@@ -58,7 +58,7 @@ itertools = "0.10.5"
 hex = "0.4.3"
 hctr2 = { path = "../hctr2"}
 aes = "0.8"
-num_enum = "0.6"
+num_enum = "0.7"
 pcap = "1.1"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
